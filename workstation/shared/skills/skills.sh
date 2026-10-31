@@ -4,8 +4,9 @@
 # projects.json lists the repo, else a clone in ~/.gylab/<repo>. A clone-mode
 # skill is a clone of its repo at ~/.claude/skills/<name> itself. Never
 # replaces a real folder or a link it doesn't own, and never pulls or resets a
-# clone. A skill's setup runs in the checkout root while
-# ~/.gylab/<repo>/config.json is absent: the repo's setup.sh writes it.
+# clone. A skill's setup runs in the checkout root while its config file
+# (~/.gylab/<repo>/config.json unless the entry names another) is absent: the
+# setup writes it.
 
 set -e
 
@@ -36,7 +37,8 @@ Puts every skill in skills.json (gitignored; copy skills.example.json) into
   clone           the repo itself cloned to ~/.claude/skills/<name>
 A real folder, or a link the mode doesn't own, is never replaced, and a clone
 is never pulled. A skill's setup command, if it has one, runs in the checkout
-root when the link or clone is new or ~/.gylab/<repo>/config.json is missing.
+root when the link or clone is new or its config file is missing:
+~/.gylab/<repo>/config.json, or ~/.gylab/<config> when the entry has a config.
 
 Answers can be given up front as environment variables:
   SKILLS_SETUP    yes | no   set up the skills (asked only from workstation/setup.sh)
@@ -101,6 +103,9 @@ def basename: sub("/+$"; "") | split("/") | last | split(":") | last | sub("\\.g
             elif .install != "clone" and (.path | badchars) then "\($w): the path has a quote, $, backtick, backslash or control character"
             elif has("setup") and ((.setup | type) != "string" or .setup == "") then "\($w): setup must be a non-empty string"
             elif has("setup") and (.setup | test("[\\\\\t\n]")) then "\($w): setup has a backslash or control character"
+            elif has("config") and ((.config | type) != "string" or .config == "") then "\($w): config must be a non-empty string"
+            elif has("config") and (.config | badpath) then "\($w): config must be relative to ~/.gylab, without .."
+            elif has("config") and (.config | badchars) then "\($w): config has a quote, $, backtick, backslash or control character"
             else empty end),
         ([.skills[] | objects | .name | strings] | group_by(.) | map(select(length > 1) | .[0])[] | "the name \"\(.)\" is used twice")
     end
@@ -122,11 +127,16 @@ load_list() {
     LIST_JSON="$json"
 }
 
-# name <TAB> repo <TAB> install <TAB> path <TAB> setup; setup last because
-# read drops empty tab-separated fields in the middle, which is also why a
-# clone-mode skill gets a placeholder path it never uses.
+# name <TAB> repo <TAB> install <TAB> path <TAB> config <TAB> setup; setup last
+# because read drops empty tab-separated fields in the middle, which is also
+# why a clone-mode skill gets a placeholder path it never uses. config is the
+# setup marker relative to ~/.gylab; its default must name the same folder as
+# repo_dir_name.
 list_skills() {
-    printf '%s' "$LIST_JSON" | jq -r '.skills[] | [.name, .repo, (.install // "link"), (.path // "."), (.setup // "")] | @tsv'
+    printf '%s' "$LIST_JSON" | jq -r '
+        def basename: sub("/+$"; "") | split("/") | last | split(":") | last | sub("\\.git$"; "");
+        .skills[] | [.name, .repo, (.install // "link"), (.path // "."),
+            (.config // "\(.repo | basename)/config.json"), (.setup // "")] | @tsv'
 }
 
 # Sets PROJ_CLONES, "dir <TAB> url" per clone the projects list names. Empty
@@ -330,9 +340,9 @@ link_skill() {
     LINKED=yes
 }
 
-# The repo's own setup writes this file, so its absence means the setup never
-# finished. Detected, never recorded here.
-setup_marker() { printf '%s' "$GYLAB/$(repo_dir_name "$1")/config.json"; }
+# The skill's setup writes this file, so its absence means the setup never
+# finished. Detected, never recorded here. Takes list_skills' config field.
+setup_marker() { printf '%s' "$GYLAB/$1"; }
 
 # run_setup NAME COMMAND CHECKOUT
 run_setup() {
@@ -350,7 +360,7 @@ run_setup() {
     fi
 }
 
-# link_and_setup NAME PATH SETUP REPO
+# link_and_setup NAME PATH SETUP CONFIG
 link_and_setup() {
     local name="$1" target
     target="$(join_path "$CHECKOUT" "$2")"
@@ -392,9 +402,9 @@ describe() {
 }
 
 show_list() {
-    local name repo install path setup
+    local name repo install path config setup
     echo "Skills in $(tilde "$SKILLS_FILE"), put in $(tilde "$SKILLS_DIR"):"
-    while IFS=$'\t' read -r name repo install path setup <&3; do
+    while IFS=$'\t' read -r name repo install path config setup <&3; do
         locate "$name" "$repo" "$install"
         printf '  %-20s %s\n' "$name" "$(describe "$name" "$path" "$install")"
     done 3< <(list_skills)
@@ -419,9 +429,9 @@ probe() {
 # link-mode skill, ~/.claude/skills for a clone-mode one. A link-mode skill
 # whose link path is a real folder can't be linked, so its repo isn't cloned.
 collect_pending() {
-    local name repo install path setup
+    local name repo install path config setup
     PENDING=""
-    while IFS=$'\t' read -r name repo install path setup <&3; do
+    while IFS=$'\t' read -r name repo install path config setup <&3; do
         [ "$install" != clone ] && folder_in_way "$name" && continue
         locate "$name" "$repo" "$install"
         [ "$STATE" = clone ] || continue
@@ -491,12 +501,12 @@ clone_pending() {
 # fresh clone has none until it is copied from skills.example.json.
 enabled() { [ "${SKILLS_SETUP:-yes}" != no ] && [ -f "$SKILLS_FILE" ]; }
 
-# status_clone NAME REPO SETUP: reads the globals resolve_clone set.
+# status_clone NAME REPO SETUP CONFIG: reads the globals resolve_clone set.
 status_clone() {
     case "$STATE" in
         ready)
-            if [ -n "$3" ] && [ ! -f "$(setup_marker "$2")" ]; then
-                status_row "$1" partial "clone, setup pending (no $(tilde "$(setup_marker "$2")")); will run $3"
+            if [ -n "$3" ] && [ ! -f "$(setup_marker "$4")" ]; then
+                status_row "$1" partial "clone, setup pending (no $(tilde "$(setup_marker "$4")")); will run $3"
             else
                 status_row "$1" present "clone at $(tilde "$CHECKOUT")"
             fi
@@ -516,11 +526,11 @@ module_status() {
         return 0
     fi
     load_projects
-    local name repo install path setup target next
-    while IFS=$'\t' read -r name repo install path setup <&3; do
+    local name repo install path config setup target next
+    while IFS=$'\t' read -r name repo install path config setup <&3; do
         if [ "$install" = clone ]; then
             resolve_clone "$name" "$repo"
-            status_clone "$name" "$repo" "$setup"
+            status_clone "$name" "$repo" "$setup" "$config"
             continue
         fi
         resolve "$repo"
@@ -537,8 +547,8 @@ module_status() {
         link_state "$name" "$target"
         case "$LINK" in
             correct)
-                if [ -n "$setup" ] && [ ! -f "$(setup_marker "$repo")" ]; then
-                    status_row "$name" partial "linked, setup pending (no $(tilde "$(setup_marker "$repo")")); will run $setup"
+                if [ -n "$setup" ] && [ ! -f "$(setup_marker "$config")" ]; then
+                    status_row "$name" partial "linked, setup pending (no $(tilde "$(setup_marker "$config")")); will run $setup"
                 else
                     status_row "$name" present "→ $(tilde "$target")"
                 fi
@@ -588,8 +598,8 @@ module_auto() {
     load_projects
     log_step "Agent skills: links"
     mkdir -p "$SKILLS_DIR"
-    local name repo install path setup
-    while IFS=$'\t' read -r name repo install path setup <&3; do
+    local name repo install path config setup
+    while IFS=$'\t' read -r name repo install path config setup <&3; do
         if [ "$install" = clone ]; then
             resolve_clone "$name" "$repo"
             case "$STATE" in
@@ -597,7 +607,7 @@ module_auto() {
                 blocked) log_warn "$name: $WHY, left alone"; N_LEFT=$((N_LEFT + 1)) ;;
                 ready)
                     N_PRESENT=$((N_PRESENT + 1))
-                    [ -n "$setup" ] && [ ! -f "$(setup_marker "$repo")" ] &&
+                    [ -n "$setup" ] && [ ! -f "$(setup_marker "$config")" ] &&
                         run_setup "$name" "$setup" "$CHECKOUT"
                     ;;
             esac
@@ -613,7 +623,7 @@ module_auto() {
             clone) N_WAIT=$((N_WAIT + 1)); continue ;;
             blocked) log_warn "$name: $WHY, left alone"; N_LEFT=$((N_LEFT + 1)); continue ;;
         esac
-        link_and_setup "$name" "$path" "$setup" "$repo"
+        link_and_setup "$name" "$path" "$setup" "$config"
     done 3< <(list_skills)
     log_ok "Skills: $N_LINKED linked, $N_PRESENT already in place, $N_LEFT left alone, $N_WAIT waiting for a clone"
 }
@@ -654,8 +664,8 @@ module_interactive() {
     # Also catches a repo projects.sh cloned after this module's auto phase.
     # A clone-mode skill's existing clone had its setup in the auto phase, so
     # only one cloned just now runs it here.
-    local name repo install path setup header=""
-    while IFS=$'\t' read -r name repo install path setup <&3; do
+    local name repo install path config setup header=""
+    while IFS=$'\t' read -r name repo install path config setup <&3; do
         if [ "$install" = clone ]; then
             [ -n "$setup" ] || continue
             case $'\n'"$CLONED" in *$'\n'"$SKILLS_DIR/$name"$'\n'*) ;; *) continue ;; esac
@@ -671,7 +681,7 @@ module_interactive() {
         link_state "$name" "$(join_path "$CHECKOUT" "$path")"
         [ "$LINK" = correct ] && continue
         [ -n "$header" ] || { log_step "Agent skills: links and setup"; header=1; }
-        link_and_setup "$name" "$path" "$setup" "$repo"
+        link_and_setup "$name" "$path" "$setup" "$config"
     done 3< <(list_skills)
 }
 

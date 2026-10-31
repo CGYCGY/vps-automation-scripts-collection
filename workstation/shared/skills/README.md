@@ -39,6 +39,7 @@ module says so and skips. Comments and trailing commas are fine.
 | `install` | Optional. `link` (the default) or `clone`, see [Install Modes](#install-modes) |
 | `path` | Link mode only. The skill folder inside the repo. `.` is the whole repo. Relative, no `..` |
 | `setup` | Optional. A command run from the checkout root (see [Setup Commands](#setup-commands)) |
+| `config` | Optional. The file the setup writes, relative to `~/.gylab`. Default `<repo>/config.json` |
 
 The list is checked every time it is read: every skill with a name and a repo,
 a `path` for link mode and none for clone mode, names unique. A problem names
@@ -105,11 +106,14 @@ installing the skill alone, which clones and then calls the root one. This
 module has its own checkout, so it runs only the root one.
 
 `setup` runs from the checkout root when the link was just made (or moved to
-another checkout) or the clone-mode clone was just made, or when
-`~/.gylab/<repo>/config.json` is missing. That file is the sign the setup
-finished, so a failed or interrupted setup is retried on the next run and a
-working one is left alone. Nothing is recorded by this
-module. When the first word is a file in the checkout root, it runs with
+another checkout) or the clone-mode clone was just made, or when its config
+file is missing: `~/.gylab/<repo>/config.json`, or `~/.gylab/<config>` when
+the entry sets `config`. Set it for a skill that files its config under its
+own name rather than its repo's, like gen-plan in dispatch-hub:
+`"config": "gen-plan/config.json"` with
+`"setup": ".claude/skills/gen-plan/setup.sh -y"`. That file is the sign the
+setup finished, so a failed or interrupted setup is retried on the next run
+and a working one is left alone. Nothing is recorded by this module. When the first word is a file in the checkout root, it runs with
 `bash`, so `setup.sh` needs no `./` and no executable bit.
 
 A failure is logged and the rest carry on.
@@ -130,7 +134,7 @@ skips them and says so.
 | State | Meaning |
 |-------|---------|
 | `present` | Linked to the right folder, or (clone mode) a clone of the repo at `~/.claude/skills/<name>`; set up when the skill has a `setup` |
-| `partial` | Linked or cloned, setup pending: `~/.gylab/<repo>/config.json` is missing. Or something in the way: a real folder at a link path, a link to the wrong place, or (clone mode) a link, another repo's clone or a non-clone folder |
+| `partial` | Linked or cloned, setup pending: its config file (`~/.gylab/<repo>/config.json` or the entry's `config`) is missing. Or something in the way: a real folder at a link path, a link to the wrong place, or (clone mode) a link, another repo's clone or a non-clone folder |
 | `missing` | Not there yet: where it will link from, or where it will clone to |
 
 A `skills-list` row shows instead when the list is missing or unreadable.

@@ -38,6 +38,7 @@ run that first (see the root README's Linux Workstation workflow).
 | `ai-dev.sh` | Runs [the AI dev toolchain setup](../shared/ai-dev/README.md) unattended. `--upgrade` and `--force` given to `workstation/setup.sh` are passed on to it |
 | [`projects.sh`](../shared/projects/README.md) | Optional, one question. Clones the repos in your projects list and registers each name with `cdp` |
 | [`skills.sh`](../shared/skills/README.md) | Optional, one question. Links each agent skill into `~/.claude/skills` from your projects checkout, or from a clone in `~/.gylab/<repo>`; the library catalog is cloned straight to `~/.claude/skills/library` |
+| [`cliproxy-hub.sh`](../shared/cliproxy-hub/README.md) | Optional, one question (default No). Points Claude Code, Codex, pi and prime-agent at a cliproxy-hub, keeps the pi and prime-agent model lists in sync through `upd`, then runs a real prompt per tool |
 
 Each module also runs alone, e.g. `./workstation/linux/ssh.sh --status` or
 `./workstation/shared/projects/projects.sh`.
@@ -52,3 +53,4 @@ Each module also runs alone, e.g. `./workstation/linux/ssh.sh --status` or
 | `PROJECTS_SOURCE` | URL, file path or JSON of your projects list, when there is none yet |
 | `PROJECTS_ROOT` | where your projects live, when the list has no root |
 | `SKILLS_SETUP` | `yes` / `no`: link the agent skills |
+| `CLIPROXY_HUB_SETUP` | `yes` / `no`: point the agent CLIs at a cliproxy-hub (default `no`) |

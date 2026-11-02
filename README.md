@@ -91,6 +91,7 @@ the end. On Linux, `--upgrade` and `--force` are passed on to the
 | Workstation | **Mac Setup** | Homebrew apps, Tailscale SSH, power, Finder, Zed settings, git and GitHub key, plus the AI dev toolchain | [workstation/macos/README.md](workstation/macos/README.md) |
 | Workstation | **Projects** | Clone your repos into the same folder layout on every machine and register each with `cdp`; optional, from a JSONC list | [workstation/shared/projects/README.md](workstation/shared/projects/README.md) |
 | Workstation | **Agent Skills** | Put the agent skills in `~/.claude/skills`: links from your projects checkout or a clone in `~/.gylab/<repo>`, and the library catalog cloned in place; optional | [workstation/shared/skills/README.md](workstation/shared/skills/README.md) |
+| Workstation | **cliproxy-hub** | Point Claude Code, Codex, pi and prime-agent at a shared CLIProxyAPI login hub, with the model list synced from a gist by `upd`; optional. A standalone script sets up the hub itself on macOS or Linux | [workstation/shared/cliproxy-hub/README.md](workstation/shared/cliproxy-hub/README.md) |
 | Workstation | **AI Dev Setup** | Bootstrap the author's AI coding-agent toolchain (single-file installer available; [macOS version](workstation/shared/ai-dev/macos/README.md)) | [workstation/shared/ai-dev/README.md](workstation/shared/ai-dev/README.md) |
 
 ## Supported Systems
@@ -181,12 +182,20 @@ that need you: the Tailscale login and the GitHub key.
 │       │   ├── skills.sh             # Links the agent skills into ~/.claude/skills
 │       │   ├── skills.example.json   # Copy to skills.json (gitignored)
 │       │   └── README.md
+│       ├── cliproxy-hub/
+│       │   ├── cliproxy-hub.sh       # Points the agent CLIs at a cliproxy-hub
+│       │   ├── cliproxy-hub-sync     # Syncs the hub model list from the gist (run by upd)
+│       │   ├── cliproxy-hub.example.json # Copy to cliproxy-hub.json (gitignored)
+│       │   ├── UPDATING-MODELS.md    # Runbook for updating the model gist
+│       │   ├── server/               # Standalone hub server setup (macOS, Linux)
+│       │   └── README.md
 │       └── ai-dev/
 │           ├── ai-dev-setup.sh       # Linux AI development toolchain setup
 │           ├── ai-dev-standalone.sh  # Generated single-file installer
 │           ├── build-standalone.sh   # Regenerates the single-file installers
 │           ├── agent-instructions/   # CLAUDE.md, AGENTS.md, GEMINI.md
 │           ├── claude/               # Claude Code status line
+│           ├── upd/                  # upd hook runner and its updater hooks
 │           ├── macos/                # macOS (Homebrew + zsh) version
 │           └── README.md
 ├── docs/

@@ -42,6 +42,7 @@ macOS ships, so nothing has to be installed first.
 | `ssh.sh` | Git identity, GitHub https URLs through SSH, a GitHub key in the Keychain, and Remote Login off |
 | [`projects.sh`](../shared/projects/README.md) | Optional, one question. Clones the repos in your projects list and registers each name with `cdp` |
 | [`skills.sh`](../shared/skills/README.md) | Optional, one question. Links each agent skill into `~/.claude/skills` from your projects checkout, or from a clone in `~/.gylab/<repo>`; the library catalog is cloned straight to `~/.claude/skills/library` |
+| [`cliproxy-hub.sh`](../shared/cliproxy-hub/README.md) | Optional, one question (default No). Points Claude Code, Codex, pi and prime-agent at a cliproxy-hub, keeps the pi and prime-agent model lists in sync through `upd`, then runs a real prompt per tool |
 
 Each module also runs alone, e.g. `./workstation/macos/power.sh --status` or
 `./workstation/shared/projects/projects.sh`.
@@ -90,3 +91,4 @@ and run the setup again for the steps that need it.
 | `PROJECTS_SOURCE` | URL, file path or JSON of your projects list, when there is none yet |
 | `PROJECTS_ROOT` | where your projects live, when the list has no root |
 | `SKILLS_SETUP` | `yes` / `no`: link the agent skills |
+| `CLIPROXY_HUB_SETUP` | `yes` / `no`: point the agent CLIs at a cliproxy-hub (default `no`) |

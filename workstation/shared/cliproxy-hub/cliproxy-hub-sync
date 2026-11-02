@@ -1,0 +1,357 @@
+#!/bin/bash
+# Refreshes the hub model lists of pi and prime-agent from the public gist.
+#
+# Reads the hub from ~/.config/cliproxy-hub/config.json (written by
+# cliproxy-hub.sh), keeps the gist models the hub also serves, in gist order,
+# and rewrites models + compat of providers.hub in each tool's models.json,
+# only where that provider already exists. The gist is public and could be
+# hijacked, so it is checked against an allow-list and the output is rebuilt
+# from the checked fields: nothing from it reaches a field that runs commands
+# (pi's apiKey "!cmd"), sends headers or changes the URL.
+#
+# Any failure (network, invalid gist, hub down) leaves every file as it was
+# and exits 1. When neither tool has providers.hub it goes nowhere near the
+# network and exits 0, or 3 with --hook. Installed to ~/.local/bin by
+# cliproxy-hub.sh; the upd hook 90-cliproxy-hub runs it.
+#
+# Must stay bash 3.2 compatible (macOS /bin/bash).
+
+set -u
+
+MODELS_URL="${CLIPROXY_HUB_MODELS_URL:-https://gist.githubusercontent.com/CGYCGY/9a7b2f38828b8491a4aa6a886abb2b8f/raw/cliproxy-hub-models.json}"
+HUB_CONFIG="$HOME/.config/cliproxy-hub/config.json"
+PI_DEFAULT="$HOME/.pi/agent"
+PRIME_DIR="$HOME/.prime/agent"
+
+usage() {
+    cat <<EOF
+Usage: cliproxy-hub-sync [--dry-run] [--hook]
+       cliproxy-hub-sync --check FILE
+       cliproxy-hub-sync --json
+
+Updates the hub model list and compat flags of pi and prime-agent from the
+model gist, keeping only the models the hub serves. When neither has a hub
+provider it says so and exits 0 without going online.
+
+  --dry-run     show what would change, write nothing
+  --hook        exit 3 instead of 0 when neither has a hub provider (the upd
+                hook uses it to report "skipped")
+  --check FILE  validate a candidate gist file offline; exit 0 if valid
+  --json        print the checked, hub-filtered {compat, models}; write nothing
+  -h, --help    this help
+
+Environment:
+  CLIPROXY_HUB_MODELS_URL  the model list URL (default: the gist)
+  PI_CODING_AGENT_DIR      pi's config dir (default: piDir in
+                           ~/.config/cliproxy-hub/config.json, else ~/.pi/agent)
+EOF
+}
+
+err() { echo "cliproxy-hub-sync: $*" >&2; }
+
+# shellcheck disable=SC2088
+tilde() {
+    case "$1" in
+        "$HOME"/*) echo "~/${1#"$HOME"/}" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# Prints the first problem with a gist document, nothing when it is valid.
+# Names from the document are shown through tojson so a hostile one can't put
+# terminal escapes on screen. Anchors are \A and \z: in jq's Oniguruma, $
+# also matches before a final newline.
+VALIDATE='
+def flags: ["supportsMidConvoEffort", "supportsStrictMode", "supportsToolSearch",
+    "supportsAdditionalTools", "supportsMidConvoSystemMessages", "supportsOpenAIGrammarTools"];
+def levels: ["off", "minimal", "low", "medium", "high", "xhigh"];
+def fields: ["id", "name", "reasoning", "thinkingLevelMap", "input", "contextWindow", "maxTokens"];
+def posint: type == "number" and . == floor and . > 0 and . <= 10000000;
+def show: tostring | .[0:60] | tojson;
+def extra($allowed): [keys[] | select(IN($allowed[]) | not)] | .[0];
+[
+    if type != "object" then "the document must be a JSON object"
+    elif extra(["version", "compat", "models"]) then "unknown top-level field \(extra(["version", "compat", "models"]) | show)"
+    elif .version != 1 then "version must be 1"
+    elif has("compat") and (.compat | type) != "object" then "compat must be an object"
+    elif (.compat // {} | extra(["pi", "prime-agent"])) then "compat: unknown tool \(.compat | extra(["pi", "prime-agent"]) | show)"
+    elif (.models | type) != "array" or (.models | length) == 0 then "models must be a non-empty array"
+    elif (.models | length) > 200 then "more than 200 models"
+    else
+        (.compat // {} | to_entries[] | .key as $t | .value |
+            if type != "object" then "compat.\($t) must be an object"
+            elif extra(flags) then "compat.\($t): unknown flag \(extra(flags) | show)"
+            else (to_entries[] | select(.value | type != "boolean") | "compat.\($t).\(.key) must be true or false")
+            end),
+        (.models | to_entries[] | .key as $i | .value as $m |
+            ("model \($i + 1)" + (if ($m | type) == "object" and ($m.id | type) == "string" then " (\($m.id | show))" else "" end)) as $w |
+            $m |
+            if type != "object" then "\($w): not an object"
+            elif extra(fields) then "\($w): unknown field \(extra(fields) | show)"
+            elif (.id | type) != "string" then "\($w): no id"
+            elif (.id | test("\\A[A-Za-z0-9._-]{1,100}\\z") | not) then "\($w): the id may only use letters, digits, . _ and - (at most 100)"
+            elif has("name") and ((.name | type) != "string" or .name == "" or (.name | length) > 100 or (.name | test("[[:cntrl:]]"))) then "\($w): name must be a plain string of 1-100 characters"
+            elif has("reasoning") and (.reasoning | type) != "boolean" then "\($w): reasoning must be true or false"
+            elif has("thinkingLevelMap") and (.thinkingLevelMap | type) != "object" then "\($w): thinkingLevelMap must be an object"
+            elif has("thinkingLevelMap") and (.thinkingLevelMap | to_entries | any((.key | IN(levels[]) | not) or (.value | type) != "string" or (.value | IN(levels[]) | not))) then "\($w): thinkingLevelMap keys and values must be off, minimal, low, medium, high or xhigh"
+            elif has("input") and ((.input | type) != "array" or (.input | length) == 0 or any(.input[]; IN("text", "image") | not) or (.input | unique | length) != (.input | length)) then "\($w): input must be a non-empty list of \"text\" and \"image\""
+            elif has("contextWindow") and (.contextWindow | posint | not) then "\($w): contextWindow must be a whole number from 1 to 10000000"
+            elif has("maxTokens") and (.maxTokens | posint | not) then "\($w): maxTokens must be a whole number from 1 to 10000000"
+            elif has("contextWindow") and has("maxTokens") and .maxTokens > .contextWindow then "\($w): maxTokens is larger than contextWindow"
+            else empty end),
+        ([.models[] | objects | .id | strings] | group_by(.) | map(select(length > 1) | .[0])[] | "the id \(show) is used twice")
+    end
+] | .[0] // empty
+'
+
+# Rebuilds {compat, models} from the validated document, field by field.
+CLEAN='
+def flags: ["supportsMidConvoEffort", "supportsStrictMode", "supportsToolSearch",
+    "supportsAdditionalTools", "supportsMidConvoSystemMessages", "supportsOpenAIGrammarTools"];
+def compat_of($t): .compat[$t] // {} | with_entries(select(.key | IN(flags[])) | {key, value: (.value == true)});
+def opt($k; f): if has($k) then {($k): f} else {} end;
+{
+    compat: {pi: compat_of("pi"), "prime-agent": compat_of("prime-agent")},
+    models: [.models[] | {id: .id}
+        + opt("name"; .name)
+        + opt("reasoning"; .reasoning == true)
+        + opt("thinkingLevelMap"; .thinkingLevelMap | with_entries({key, value}))
+        + opt("input"; [.input[]])
+        + opt("contextWindow"; .contextWindow)
+        + opt("maxTokens"; .maxTokens)]
+}
+'
+
+# check_doc FILE: prints the first problem and returns 1, or returns 0.
+check_doc() {
+    local problem
+    if ! jq -e . "$1" >/dev/null 2>&1; then
+        echo "not valid JSON"
+        return 1
+    fi
+    problem="$(jq -r "$VALIDATE" "$1")" || { echo "could not be checked"; return 1; }
+    [ -z "$problem" ] && return 0
+    echo "$problem"
+    return 1
+}
+
+valid_url() {
+    local re='^https?://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?/?$'
+    [[ $1 =~ $re ]]
+}
+
+# Sets HUB_URL (no trailing slash), KEY_FILE and PI_DIR from the machine's
+# config. upd runs this from launchd, without the shell's PI_CODING_AGENT_DIR,
+# so cliproxy-hub.sh records a custom pi dir there as piDir.
+load_config() {
+    if [ ! -f "$HUB_CONFIG" ]; then
+        err "no $(tilde "$HUB_CONFIG"); run cliproxy-hub.sh first"
+        return 1
+    fi
+    if ! jq -e 'type == "object" and (.url | type) == "string" and (.keyFile | type) == "string" and (.piDir == null or (.piDir | type) == "string")' "$HUB_CONFIG" >/dev/null 2>&1; then
+        err "$(tilde "$HUB_CONFIG") needs {\"url\": ..., \"keyFile\": ...}"
+        return 1
+    fi
+    HUB_URL="$(jq -r .url "$HUB_CONFIG")"
+    KEY_FILE="$(jq -r .keyFile "$HUB_CONFIG")"
+    PI_DIR="${PI_CODING_AGENT_DIR:-$(jq -r '.piDir // ""' "$HUB_CONFIG")}"
+    PI_DIR="${PI_DIR:-$PI_DEFAULT}"
+    valid_url "$HUB_URL" || { err "$(tilde "$HUB_CONFIG"): the url must be http(s)://host[:port] with no path"; return 1; }
+    HUB_URL="${HUB_URL%/}"
+}
+
+check_key() {
+    if [ ! -r "$KEY_FILE" ] || [ ! -s "$KEY_FILE" ]; then
+        err "the key file $(tilde "$KEY_FILE") is missing, unreadable or empty"
+        return 1
+    fi
+}
+
+# has_hub DIR: 0 when DIR/models.json has providers.hub, 1 when it has none,
+# 2 when it is not valid JSON (sync_tool reports that).
+has_hub() {
+    [ -f "$1/models.json" ] || return 1
+    jq -e . "$1/models.json" >/dev/null 2>&1 || return 2
+    jq -e '.providers.hub | type == "object"' "$1/models.json" >/dev/null 2>&1
+}
+
+# hub_get PATH OUT: prints the HTTP status ("000" when unreachable). The key
+# goes to curl as a header file on stdin, never in argv, and never in a shell
+# variable.
+hub_get() {
+    {
+        printf 'Authorization: Bearer '
+        tr -d '\r\n' < "$KEY_FILE"
+        printf '\n'
+    } | curl -sS --max-time 15 -H @- -o "$2" -w '%{http_code}' "$HUB_URL$1" 2>/dev/null || true
+}
+
+# Sets HUB_IDS, a JSON array of the ids the hub serves.
+fetch_hub_ids() {
+    local out code
+    out="$(mktemp)"
+    code="$(hub_get /v1/models "$out")"
+    case "$code" in
+        200) ;;
+        401|403) rm -f "$out"; err "the hub at $HUB_URL rejected the key in $(tilde "$KEY_FILE") (HTTP $code)"; return 1 ;;
+        000|"") rm -f "$out"; err "the hub at $HUB_URL is unreachable"; return 1 ;;
+        *) rm -f "$out"; err "the hub at $HUB_URL answered HTTP $code to /v1/models"; return 1 ;;
+    esac
+    if ! HUB_IDS="$(jq -c '[.data[]? | .id | strings]' "$out" 2>/dev/null)"; then
+        rm -f "$out"; err "the hub's /v1/models answer is not the expected JSON"; return 1
+    fi
+    rm -f "$out"
+    [ "$HUB_IDS" != "[]" ] || { err "the hub lists no models"; return 1; }
+}
+
+# Sets LIST, the checked and hub-filtered {compat, models}.
+build_list() {
+    local doc problem
+    doc="$(mktemp)"
+    if ! curl -fsSL --max-time 20 --max-filesize 1048576 "$MODELS_URL" -o "$doc" 2>/dev/null; then
+        rm -f "$doc"; err "could not fetch the model list from $MODELS_URL"; return 1
+    fi
+    if ! problem="$(check_doc "$doc")"; then
+        rm -f "$doc"; err "the model list at $MODELS_URL is invalid: $problem"; return 1
+    fi
+    load_config && check_key && fetch_hub_ids || { rm -f "$doc"; return 1; }
+    LIST="$(jq -c --argjson hub "$HUB_IDS" "$CLEAN"' | .models |= map(select(.id as $id | any($hub[]; . == $id)))' "$doc")"
+    rm -f "$doc"
+    if [ "$(printf '%s' "$LIST" | jq '.models | length')" -eq 0 ]; then
+        err "the hub serves none of the models in the list; nothing changed"
+        return 1
+    fi
+}
+
+# write_file TARGET CONTENT_FILE: atomic and keeps the mode; through a
+# symlink (dotfiles) it writes the link's target in place instead.
+write_file() {
+    local dir tmp
+    dir="$(dirname "$1")"
+    if [ -L "$1" ]; then
+        cat "$2" > "$1"
+        return
+    fi
+    tmp="$(mktemp "$dir/.cliproxy-hub.XXXXXX")" || return 1
+    [ -f "$1" ] && cp -p "$1" "$tmp"
+    cat "$2" > "$tmp" && mv -f "$tmp" "$1" || { rm -f "$tmp"; return 1; }
+}
+
+# sync_tool NAME DIR: prints one summary line. Returns 1 on a broken file.
+sync_tool() {
+    local name="$1" models="$2/models.json" settings="$2/settings.json"
+    local new_models new_settings summary ids fixed=""
+    if [ ! -f "$models" ] || ! jq -e '.providers.hub | type == "object"' "$models" >/dev/null 2>&1; then
+        if [ -f "$models" ] && ! jq -e . "$models" >/dev/null 2>&1; then
+            echo "$name: $(tilde "$models") is not valid JSON, left alone"
+            return 1
+        fi
+        echo "$name: no hub provider, skipped"
+        return 0
+    fi
+    new_models="$(mktemp)"
+    jq --argjson list "$LIST" --arg t "$name" \
+        '.providers.hub.models = $list.models | .providers.hub.compat = $list.compat[$t]' \
+        "$models" > "$new_models"
+    summary="$(jq -rn --slurpfile old "$models" --argjson list "$LIST" --arg t "$name" '
+        ($old[0].providers.hub) as $h |
+        [($h.models // []) | if type == "array" then .[] else empty end | objects | .id] as $was |
+        [$list.models[].id] as $now |
+        ([$now[] | select(IN($was[]) | not) | "+" + .] + [$was[] | select(IN($now[]) | not) | "−" + tostring]) as $d |
+        if ($d | length) > 0 then $d | join(" ")
+        elif $h.models != $list.models then "model details changed"
+        elif $h.compat != $list.compat[$t] then "compat changed"
+        else "" end')"
+
+    ids="$(printf '%s' "$LIST" | jq -c '[.models[].id]')"
+    new_settings=""
+    if [ -f "$settings" ]; then
+        if ! jq -e 'type == "object"' "$settings" >/dev/null 2>&1; then
+            echo "$name: $(tilde "$settings") is not a JSON object, left alone"
+            rm -f "$new_models"
+            return 1
+        fi
+        if jq -e --argjson ids "$ids" '.defaultProvider == "hub" and (.defaultModel as $m | $ids | index([$m]) | not)' "$settings" >/dev/null; then
+            new_settings="$(mktemp)"
+            jq --argjson ids "$ids" '.defaultModel = $ids[0]' "$settings" > "$new_settings"
+            fixed="defaultModel $(jq -r '.defaultModel // "unset"' "$settings") -> $(printf '%s' "$ids" | jq -r '.[0]')"
+        fi
+    fi
+
+    [ -n "$fixed" ] && summary="${summary:+$summary, }$fixed"
+    if [ -z "$summary" ]; then
+        echo "$name: up to date"
+    elif [ -n "$DRY_RUN" ]; then
+        echo "$name: $summary (dry run, not written)"
+    else
+        if ! cmp -s "$new_models" "$models"; then
+            write_file "$models" "$new_models" || { echo "$name: could not write $(tilde "$models")"; rm -f "$new_models" "$new_settings"; return 1; }
+        fi
+        if [ -n "$new_settings" ]; then
+            write_file "$settings" "$new_settings" || { echo "$name: could not write $(tilde "$settings")"; rm -f "$new_models" "$new_settings"; return 1; }
+        fi
+        echo "$name: $summary"
+    fi
+    rm -f "$new_models" ${new_settings:+"$new_settings"}
+}
+
+DRY_RUN=""
+IDLE_RC=0
+MODE=sync
+CHECK_FILE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --hook) IDLE_RC=3 ;;
+        --json) MODE=json ;;
+        --check)
+            [ $# -ge 2 ] || { err "--check needs a file"; exit 2; }
+            MODE=check; CHECK_FILE="$2"; shift
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) err "unknown option: $1"; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+command -v jq >/dev/null 2>&1 || { err "jq is not installed"; exit 1; }
+
+if [ "$MODE" = check ]; then
+    [ -f "$CHECK_FILE" ] || { err "no file $CHECK_FILE"; exit 1; }
+    if problem="$(check_doc "$CHECK_FILE")"; then
+        echo "ok: $(jq -r '[.models[].id] | "\(length) models: \(join(", "))"' "$CHECK_FILE")"
+        exit 0
+    fi
+    echo "invalid: $problem"
+    exit 1
+fi
+
+# Only pi and prime-agent take the model list. A machine where just claude and
+# codex use the hub must not fail every upd while it is off the tailnet.
+if [ "$MODE" = sync ]; then
+    load_config || exit 1
+    pi_rc=0; has_hub "$PI_DIR" || pi_rc=$?
+    prime_rc=0; has_hub "$PRIME_DIR" || prime_rc=$?
+    if [ "$pi_rc" -ne 0 ] && [ "$prime_rc" -ne 0 ]; then
+        if [ "$pi_rc" -eq 1 ] && [ "$prime_rc" -eq 1 ]; then
+            echo "neither pi nor prime-agent has a hub provider; nothing to sync"
+            exit "$IDLE_RC"
+        fi
+        [ "$pi_rc" -eq 1 ] || echo "pi: $(tilde "$PI_DIR/models.json") is not valid JSON, left alone"
+        [ "$prime_rc" -eq 1 ] || echo "prime-agent: $(tilde "$PRIME_DIR/models.json") is not valid JSON, left alone"
+        exit 1
+    fi
+fi
+
+command -v curl >/dev/null 2>&1 || { err "curl is not installed"; exit 1; }
+build_list || { err "the model lists were left as they were"; exit 1; }
+
+if [ "$MODE" = json ]; then
+    printf '%s\n' "$LIST" | jq .
+    exit 0
+fi
+
+rc=0
+sync_tool pi "$PI_DIR" || rc=1
+sync_tool prime-agent "$PRIME_DIR" || rc=1
+exit "$rc"

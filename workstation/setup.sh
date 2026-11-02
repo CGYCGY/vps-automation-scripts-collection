@@ -16,13 +16,16 @@ SHARED="$SCRIPT_DIR/shared"
 # applies to are installed, ssh after tailscale, because Remote Login only
 # goes off once Tailscale SSH is connected, projects after ssh, because
 # cloning needs the GitHub key on the account, and skills after projects, so a
-# skill links into the projects checkout when its repo is there.
+# skill links into the projects checkout when its repo is there. cliproxy-hub
+# is last: it configures whichever agent CLIs are installed by its auto phase,
+# and its interactive phase ends the run with a real prompt through each.
 MACOS_MODULES="$MAC/homebrew.sh $MAC/apps.sh $MAC/tailscale.sh $MAC/full-disk-access.sh
 $MAC/ai-dev.sh $MAC/power.sh $MAC/finder.sh $MAC/zed.sh $MAC/ssh.sh
-$SHARED/projects/projects.sh $SHARED/skills/skills.sh"
-# Same reasons, and ai-dev before projects and skills: its deps phase installs
-# the jq theirs need.
-LINUX_MODULES="$LINUX/ssh.sh $LINUX/apps.sh $LINUX/ai-dev.sh $SHARED/projects/projects.sh $SHARED/skills/skills.sh"
+$SHARED/projects/projects.sh $SHARED/skills/skills.sh $SHARED/cliproxy-hub/cliproxy-hub.sh"
+# Same reasons, and ai-dev before projects, skills and cliproxy-hub: its deps
+# phase installs the jq theirs need.
+LINUX_MODULES="$LINUX/ssh.sh $LINUX/apps.sh $LINUX/ai-dev.sh $SHARED/projects/projects.sh $SHARED/skills/skills.sh
+$SHARED/cliproxy-hub/cliproxy-hub.sh"
 
 show_help() {
     cat <<EOF
@@ -38,6 +41,8 @@ Asks every question first, installs, then leaves the steps that need you
 end. macOS asks for sudo once up front and adds Homebrew, apps, Tailscale and
 the Mac settings. Linux asks for sudo only when apt packages are missing;
 Tailscale is its own root script, shared/linux/tailscale/tailscale-setup.sh.
+Pointing the agent CLIs at a cliproxy-hub is one optional question, default
+no (shared/cliproxy-hub/README.md).
 EOF
 }
 

@@ -42,10 +42,25 @@ ALIAS_DEFS=(
     'cc|alias cc="claude --dangerously-skip-permissions"'
     'aa|alias aa="agy --dangerously-skip-permissions"'
     'pa|alias pa="prime-agent"'
-    'upd|alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
     'dc|alias dc="docker compose"'
     'jj|alias jj="just"'
 )
+# upd used to be one of the aliases above; it is now a command, and an alias
+# would shadow it. Only a line byte-identical to one this script added is
+# removed: anything else is the user's own and is kept, with a warning. Every
+# version it ever wrote (git log -p -G'alias upd'): before agent-browser, and
+# after.
+UPD_ALIASES_OLD=(
+    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update"'
+    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
+)
+
+# The updater, shared with the macOS setup: a runner plus one hook per agent CLI.
+UPD_SRC="${SCRIPT_DIR}/upd/upd.sh"
+UPD_HOOKS_SRC="${SCRIPT_DIR}/upd/hooks"
+UPD_FILE="$HOME/.local/bin/upd"
+UPD_D="$HOME/.config/upd.d"
+
 # Project navigation (cdp): install and fallback copy live in the shared helper,
 # which the projects module uses too.
 # shellcheck source=../../../shared/lib/project-navigator-lib.sh
@@ -84,7 +99,7 @@ LOG_FILE="${STATE_DIR}/setup.log"
 MARKER_BEGIN="# >>> new-device-setup >>>"
 MARKER_END="# <<< new-device-setup <<<"
 
-STEPS=(apt-packages nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases project-navigator)
+STEPS=(apt-packages nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-hooks upd-alias project-navigator)
 
 OPT_YES=0; OPT_UPGRADE=0; OPT_FORCE=0; OPT_STATUS=0; OPT_SKILLS=1
 
@@ -233,6 +248,71 @@ detect_aliases() {
     return 1
 }
 
+old_upd_aliases() { printf '%s\n' "${UPD_ALIASES_OLD[@]}"; }
+
+has_old_upd_alias() { grep -qxF -f <(old_upd_aliases) "$HOME/.bash_aliases" 2>/dev/null; }
+
+# Lines in ~/.bash_aliases that define upd and are not one this script added.
+custom_upd_alias() {
+    grep -E "^[[:space:]]*alias[[:space:]]+upd=" "$HOME/.bash_aliases" 2>/dev/null \
+        | grep -vxF -f <(old_upd_aliases)
+}
+
+detect_upd_alias() {
+    local custom=""
+    custom_upd_alias >/dev/null && custom=1
+    if has_old_upd_alias; then
+        DETAIL="will remove the old upd alias from ~/.bash_aliases"
+        [ -n "$custom" ] && DETAIL="${DETAIL}; another upd alias there is kept"
+        return 1
+    fi
+    if [ -n "$custom" ]; then
+        DETAIL="your own upd alias in ~/.bash_aliases is kept, and shadows ~/.local/bin/upd"
+        return 2
+    fi
+    DETAIL="no upd alias in ~/.bash_aliases"
+    return 0
+}
+
+detect_upd() {
+    if cmp -s "$UPD_SRC" "$UPD_FILE" 2>/dev/null; then
+        DETAIL="matches the tracked runner"
+        return 0
+    fi
+    DETAIL="will install/update the runner in ~/.local/bin"
+    return 1
+}
+
+# Prints the tracked hooks that are missing, outdated or not executable in
+# ~/.config/upd.d, one file name per line. A hook with an NN-name.disabled copy
+# beside it was turned off by the user and is never put back.
+pending_upd_hooks() {
+    local src h
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -f "$src" ] || continue
+        h="${src##*/}"
+        [ -e "$UPD_D/$h.disabled" ] && continue
+        if ! cmp -s "$src" "$UPD_D/$h" 2>/dev/null || [ ! -x "$UPD_D/$h" ]; then
+            echo "$h"
+        fi
+    done
+}
+
+detect_upd_hooks() {
+    local pending disabled="" src
+    pending="$(pending_upd_hooks | tr '\n' ' ')"
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -e "$UPD_D/${src##*/}.disabled" ] && disabled="${disabled} ${src##*/}"
+    done
+    if [ -z "$pending" ]; then
+        DETAIL="all hooks in ~/.config/upd.d match"
+        [ -n "$disabled" ] && DETAIL="${DETAIL}; disabled by you:${disabled}"
+        return 0
+    fi
+    DETAIL="will install/update: ${pending% }"
+    return 1
+}
+
 # The six tools all detect the same way: on PATH or not.
 detect_tool() {
     if have "$1"; then
@@ -310,6 +390,11 @@ detect_npm_allow_scripts() {
     load_nvm
     if ! have npm; then
         DETAIL="will allow agent-browser's install script"
+    elif ! npm config ls -l 2>/dev/null | grep -q '^allow-scripts '; then
+        # Older npm 11 (e.g. 11.6) has no such option and runs every install
+        # script anyway; `npm config set` would fail on it.
+        DETAIL="npm $(npm --version 2>/dev/null) runs install scripts without it"
+        return 0
     else
         case ",$(npm config get allow-scripts 2>/dev/null | tr -d ' ')," in
             *,agent-browser,*) DETAIL="agent-browser allowed"; return 0 ;;
@@ -609,6 +694,44 @@ install_agent_settings() {
 # Populate the registry with `cdp add <name>` or the projects module.
 install_project_navigator() { pn_install; }
 
+install_upd() {
+    mkdir -p "$(dirname "$UPD_FILE")"
+    install -m 0755 "$UPD_SRC" "$UPD_FILE"
+    log_ok "installed upd -> $UPD_FILE"
+}
+
+# The bundle unpacks its files without the x bit, so the mode is set here.
+install_upd_hooks() {
+    local h
+    mkdir -p "$UPD_D"
+    for h in $(pending_upd_hooks); do
+        install -m 0755 "$UPD_HOOKS_SRC/$h" "$UPD_D/$h"
+        log_ok "installed upd hook $h -> $UPD_D"
+    done
+}
+
+# Self-contained rather than reading detect_upd_alias's result: --force skips detection.
+install_upd_alias() {
+    local f="$HOME/.bash_aliases" tmp
+    if has_old_upd_alias; then
+        backup_once "$f"
+        tmp="$(mktemp)"
+        UPD_OLD="$(old_upd_aliases)" awk 'BEGIN { n = split(ENVIRON["UPD_OLD"], a, "\n"); for (i = 1; i <= n; i++) old[a[i]] = 1 }
+            !($0 in old)' "$f" > "$tmp"
+        cat "$tmp" > "$f"
+        rm -f "$tmp"
+        log_ok "removed the old upd alias from ~/.bash_aliases; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
+    fi
+}
+
+# An alias wins over a command of the same name, so a leftover upd alias keeps
+# running whatever it says instead of the hooks.
+upd_alias_warning() {
+    custom_upd_alias >/dev/null || return 0
+    log_warn "your own upd alias in ~/.bash_aliases shadows ~/.local/bin/upd; remove it to use the hooks:"
+    custom_upd_alias | sed 's/^/         /'
+}
+
 install_aliases() {
     backup_once "$HOME/.bash_aliases"
     local entry
@@ -743,7 +866,7 @@ ${C_BOLD}Still to do by hand — each tool authenticates separately:${C_RESET}
 
 ${C_BOLD}Then:${C_RESET}
   exec bash -l    reload the shell
-  upd             confirm every tool updates
+  upd             confirm every tool updates (upd --list shows the hooks)
   cdp add <name>  register this device's projects (the registry starts empty)
 
 ${C_BOLD}Optional extras (not covered by upd):${C_RESET}
@@ -762,6 +885,7 @@ EOF
 }
 
 skip_notes() {
+    upd_alias_warning
     is_skipped agent-browser || return 0
     echo
     log_warn "$AB_SKIP_NOTE"

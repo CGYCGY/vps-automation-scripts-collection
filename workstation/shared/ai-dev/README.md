@@ -49,7 +49,7 @@ so a clone needs no `chmod` — unlike a raw download, which carries no file mod
 
 ## What It Does
 
-The script installs nvm and Node.js, Bun, Claude Code, Codex, Pi, Prime Agent, Herdr, Antigravity (`agy`), agent-browser, the author's shell aliases, and the `cdp` project navigator from [CGYCGY/shell-utils](https://github.com/CGYCGY/shell-utils). It also configures the user shell paths required by those tools and deploys the tracked agent instructions to:
+The script installs nvm and Node.js, Bun, Claude Code, Codex, Pi, Prime Agent, Herdr, Antigravity (`agy`), agent-browser, the author's shell aliases, the [`upd`](#updating-with-upd) updater, and the `cdp` project navigator from [CGYCGY/shell-utils](https://github.com/CGYCGY/shell-utils). It also configures the user shell paths required by those tools and deploys the tracked agent instructions to:
 
 - `~/.claude/CLAUDE.md`
 - `~/.codex/AGENTS.md`
@@ -88,16 +88,112 @@ This is the author's toolchain. Edit the `APT_PACKAGES` and `ALIAS_DEFS` arrays 
 
 The three instruction files intentionally remain separate so each tool can use its own model identifiers and tool-specific guidance. Update the tracked copies before running the setup on another machine.
 
+## Updating with `upd`
+
+The setup only installs; `upd` updates. It is a command at `~/.local/bin/upd`
+(source: `upd/upd.sh`) that runs the hooks in `~/.config/upd.d/`. Both this
+setup and the [macOS one](macos/README.md) install the same runner and hooks.
+On macOS a LaunchAgent also runs it daily at 09:00; on Linux you run it yourself.
+
+| Hook | Runs |
+|------|------|
+| `10-claude` | `claude update` |
+| `20-codex` | `codex update` |
+| `30-pi` | `pi update` |
+| `40-prime-agent` | `prime-agent update` |
+| `50-herdr` | `herdr update` |
+| `60-agy` | `agy update` |
+| `70-agent-browser` | `agent-browser upgrade` |
+
+A hook whose tool isn't installed is skipped. Other modules add their own:
+the [cliproxy-hub client](../cliproxy-hub/README.md) adds `90-cliproxy-hub`.
+
+| Command | Does |
+|---------|------|
+| `upd` | Run every hook |
+| `upd codex pi` | Run only these hooks, by name without the `NN-`; still in file order |
+| `upd --list` | List the hooks in run order, and the files it ignores and why |
+| `upd -h` | Help |
+
+An unknown name is an error that lists the valid names.
+
+Hooks run one after another, each in its own process. A failing hook never
+stops the rest. The output looks like this (colour only in a terminal):
+
+```text
+=== upd 2026-11-02 09:00:00 ===
+
+[claude] ───────────────────────────────────────────────────
+...claude's own output...
+✓ claude  (12s)
+
+[codex] ────────────────────────────────────────────────────
+...
+✗ codex  (exit 1, 3s)
+
+[herdr] ────────────────────────────────────────────────────
+herdr is not installed
+– herdr  skipped
+
+=== done in 1m12s: 5 ok, 1 failed, 1 skipped ===
+  ✗ codex  (exit 1)
+```
+
+`upd` exits 1 when any hook failed. Skips don't count as failures.
+
+### Adding Your Own Hook
+
+A hook is an executable file in `~/.config/upd.d/` named `NN-name`: two digits,
+a dash, then lowercase letters, digits and dashes. The number sets the order.
+`upd` sets `PATH` (`~/.local/bin`, `~/.bun/bin`, Homebrew, then the system
+directories) and nvm's default Node before the hooks run, because launchd
+starts it without a login shell.
+
+| Exit code | Means |
+|-----------|-------|
+| `0` | ok |
+| `3` | skipped; print the reason yourself |
+| anything else | failed |
+
+```sh
+#!/bin/sh
+command -v mytool >/dev/null 2>&1 || { echo "mytool is not installed"; exit 3; }
+mytool self-update || exit 1
+```
+
+Save it as, say, `~/.config/upd.d/50-mytool` and `chmod +x` it. End with
+`|| exit 1` rather than `exec`ing the tool, so a tool that happens to exit 3
+is not reported as skipped.
+
+Files with any other name are ignored, so `*.bak`, `*~` and a `README` are
+safe there. So is a file without the execute bit.
+
+The setups own the hooks they install and overwrite them when they change.
+To turn one off, rename it to `NN-name.disabled`: a re-run leaves it alone. To
+change one, disable it and add your own under a new name.
+
+### The Old `upd` Alias
+
+`upd` used to be an alias in `~/.bash_aliases`, and an alias would hide the
+new command. The `upd-alias` step removes the alias line this script used to
+add (either version: with or without `agent-browser upgrade`), but only when
+it is byte-identical. `~/.bash_aliases` is backed up first.
+An `alias upd=` line you changed is kept, and the setup warns that it shadows
+`upd`; remove it yourself. Either way, open a new shell (or run `unalias upd`)
+before running `upd`.
+
 ## Regenerating the Standalone File
 
 `ai-dev-standalone.sh` and `macos/ai-dev-setup-macos-standalone.sh` are
 generated. The sources stay the truth: `ai-dev-setup.sh`, `project-navigator.sh`,
 `macos/ai-dev-setup-macos.sh`, `macos/project-navigator.zsh`,
-`claude/statusline-command.sh`, the three files under `agent-instructions/`, the
-three under `agent-settings/`, and the repository's
+`claude/statusline-command.sh`, `upd/upd.sh` and the hooks in `upd/hooks/`, the
+three files under `agent-instructions/`, the three under `agent-settings/`, and
+the repository's
 `shared/lib/project-navigator-lib.sh`. A bundle unpacks them in the repository's
 layout.
-After editing any of them, rebuild both:
+After editing any of them, rebuild both. A new hook must also be added to both
+payload lists in `build-standalone.sh`; the build stops if one is missing.
 
 ```bash
 ./build-standalone.sh          # regenerate
@@ -167,6 +263,6 @@ pi              # configure an API key
 prime-agent     # configure an API key
 herdr --help    # follow the tool's authentication guidance
 exec bash -l    # reload shell configuration
-upd             # verify the installed tools update successfully
+upd             # verify the installed tools update successfully (upd --list shows the hooks)
 cdp add <name>  # register this machine's projects
 ```

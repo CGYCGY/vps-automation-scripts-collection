@@ -12,7 +12,7 @@ set -euo pipefail
 
 AI_DEV_TMP="$(mktemp -d)"
 trap 'rm -rf "$AI_DEV_TMP"' EXIT
-mkdir -p "$AI_DEV_TMP/workstation/shared/ai-dev/macos" "$AI_DEV_TMP/shared/lib" "$AI_DEV_TMP/workstation/shared/ai-dev/agent-instructions" "$AI_DEV_TMP/workstation/shared/ai-dev/claude" "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings"
+mkdir -p "$AI_DEV_TMP/workstation/shared/ai-dev/macos" "$AI_DEV_TMP/shared/lib" "$AI_DEV_TMP/workstation/shared/ai-dev/agent-instructions" "$AI_DEV_TMP/workstation/shared/ai-dev/claude" "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings" "$AI_DEV_TMP/workstation/shared/ai-dev/upd" "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks"
 
 cat > "$AI_DEV_TMP/workstation/shared/ai-dev/macos/ai-dev-setup-macos.sh" <<'AI_DEV_PAYLOAD_EOF'
 #!/usr/bin/env bash
@@ -62,6 +62,14 @@ ALIAS_DEFS=(
     'dc|alias dc="docker compose"'
     'jj|alias jj="just"'
 )
+# upd used to be one of the aliases above, inside the aliases marker block; it
+# is now a command, and an alias would shadow it. Only a line byte-identical to
+# one this script added is removed (the markers stay, as on Linux): anything
+# else is the user's own and is kept, with a warning. This script only ever
+# wrote this one version (git log -p -G'alias upd').
+UPD_ALIASES_OLD=(
+    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
+)
 
 # Project navigation (cdp): install and fallback copy live in the shared helper,
 # which the projects module uses too. A lone copy of this script has no helper;
@@ -95,11 +103,13 @@ CODEX_CONFIG="$HOME/.codex/config.toml"
 PI_DEFAULTS="${SCRIPT_DIR}/../agent-settings/pi-settings.json"
 PI_SETTINGS="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json"
 
-# The updater, installed as a command (not an alias) so the LaunchAgent can run
-# it: launchd reads no ~/.zshrc. Hardcoded to 09:00 daily; launchd runs a missed
-# slot on wake.
-UPD_SRC="${SCRIPT_DIR}/upd.sh"
+# The updater, shared with the Linux setup: a runner plus one hook per agent
+# CLI. A command, not an alias, so the LaunchAgent can run it: launchd reads no
+# ~/.zshrc. Hardcoded to 09:00 daily; launchd runs a missed slot on wake.
+UPD_SRC="${SCRIPT_DIR}/../upd/upd.sh"
+UPD_HOOKS_SRC="${SCRIPT_DIR}/../upd/hooks"
 UPD_FILE="$HOME/.local/bin/upd"
+UPD_D="$HOME/.config/upd.d"
 UPD_LABEL="local.ai-dev.upd"
 UPD_PLIST="$HOME/Library/LaunchAgents/${UPD_LABEL}.plist"
 UPD_LOG="$HOME/Library/Logs/upd.log"
@@ -118,7 +128,7 @@ LOG_FILE="${STATE_DIR}/setup.log"
 MARKER_BEGIN="# >>> new-device-setup >>>"
 MARKER_END="# <<< new-device-setup <<<"
 
-STEPS=(homebrew nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-schedule project-navigator)
+STEPS=(homebrew nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-hooks upd-alias upd-schedule project-navigator)
 
 OPT_YES=0; OPT_UPGRADE=0; OPT_FORCE=0; OPT_STATUS=0; OPT_SKILLS=1
 
@@ -281,6 +291,32 @@ detect_aliases() {
     return 1
 }
 
+old_upd_aliases() { printf '%s\n' "${UPD_ALIASES_OLD[@]}"; }
+
+has_old_upd_alias() { grep -qxF -f <(old_upd_aliases) "$ZSHRC" 2>/dev/null; }
+
+# Lines in ~/.zshrc that define upd and are not one this script added.
+custom_upd_alias() {
+    grep -E "^[[:space:]]*alias[[:space:]]+upd=" "$ZSHRC" 2>/dev/null \
+        | grep -vxF -f <(old_upd_aliases)
+}
+
+detect_upd_alias() {
+    local custom=""
+    custom_upd_alias >/dev/null && custom=1
+    if has_old_upd_alias; then
+        DETAIL="will remove the old upd alias from ~/.zshrc"
+        [ -n "$custom" ] && DETAIL="${DETAIL}; another upd alias there is kept"
+        return 1
+    fi
+    if [ -n "$custom" ]; then
+        DETAIL="your own upd alias in ~/.zshrc is kept, and shadows ~/.local/bin/upd"
+        return 2
+    fi
+    DETAIL="no upd alias in ~/.zshrc"
+    return 0
+}
+
 # The six tools all detect the same way: on PATH or not.
 detect_tool() {
     if have "$1"; then
@@ -339,10 +375,44 @@ detect_upd() {
         return 2
     fi
     if cmp -s "$UPD_SRC" "$UPD_FILE" 2>/dev/null; then
-        DETAIL="~/.local/bin/upd matches"
+        DETAIL="matches the tracked runner"
         return 0
     fi
-    DETAIL="will install/update ~/.local/bin/upd"
+    DETAIL="will install/update the runner in ~/.local/bin"
+    return 1
+}
+
+# Prints the tracked hooks that are missing, outdated or not executable in
+# ~/.config/upd.d, one file name per line. A hook with an NN-name.disabled copy
+# beside it was turned off by the user and is never put back.
+pending_upd_hooks() {
+    local src h
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -f "$src" ] || continue
+        h="${src##*/}"
+        [ -e "$UPD_D/$h.disabled" ] && continue
+        if ! cmp -s "$src" "$UPD_D/$h" 2>/dev/null || [ ! -x "$UPD_D/$h" ]; then
+            echo "$h"
+        fi
+    done
+}
+
+detect_upd_hooks() {
+    if [ ! -d "$UPD_HOOKS_SRC" ]; then
+        DETAIL="$NO_SOURCES"
+        return 2
+    fi
+    local pending disabled="" src
+    pending="$(pending_upd_hooks | tr '\n' ' ')"
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -e "$UPD_D/${src##*/}.disabled" ] && disabled="${disabled} ${src##*/}"
+    done
+    if [ -z "$pending" ]; then
+        DETAIL="all hooks in ~/.config/upd.d match"
+        [ -n "$disabled" ] && DETAIL="${DETAIL}; disabled by you:${disabled}"
+        return 0
+    fi
+    DETAIL="will install/update: ${pending% }"
     return 1
 }
 
@@ -409,6 +479,12 @@ detect_npm_allow_scripts() {
     if ! have npm; then
         DETAIL="will allow agent-browser's install script"
         return 1
+    fi
+    if ! npm config ls -l 2>/dev/null | grep -q '^allow-scripts '; then
+        # Older npm 11 (e.g. 11.6) has no such option and runs every install
+        # script anyway; `npm config set` would fail on it.
+        DETAIL="npm $(npm --version 2>/dev/null) runs install scripts without it"
+        return 0
     fi
     case ",$(npm config get allow-scripts 2>/dev/null | tr -d ' ')," in
         *,agent-browser,*) DETAIL="agent-browser allowed"; return 0 ;;
@@ -730,7 +806,17 @@ install_project_navigator() { pn_install; }
 install_upd() {
     mkdir -p "$(dirname "$UPD_FILE")"
     install -m 0755 "$UPD_SRC" "$UPD_FILE"
-    log_ok "installed upd.sh -> $UPD_FILE"
+    log_ok "installed upd -> $UPD_FILE"
+}
+
+# The bundle unpacks its files without the x bit, so the mode is set here.
+install_upd_hooks() {
+    local h
+    mkdir -p "$UPD_D"
+    for h in $(pending_upd_hooks); do
+        install -m 0755 "$UPD_HOOKS_SRC/$h" "$UPD_D/$h"
+        log_ok "installed upd hook $h -> $UPD_D"
+    done
 }
 
 # bootstrap refuses a label that is already loaded, so unload any old copy first.
@@ -741,6 +827,29 @@ install_upd_schedule() {
     launchctl bootout "${domain}/${UPD_LABEL}" 2>/dev/null || true
     launchctl bootstrap "$domain" "$UPD_PLIST"
     log_ok "upd scheduled daily at 09:00 ($UPD_PLIST), log at $UPD_LOG"
+}
+
+# Self-contained rather than reading detect_upd_alias's result: --force skips detection.
+install_upd_alias() {
+    local tmp
+    if has_old_upd_alias; then
+        backup_once "$ZSHRC"
+        tmp="$(mktemp)"
+        UPD_OLD="$(old_upd_aliases)" awk 'BEGIN { n = split(ENVIRON["UPD_OLD"], a, "\n"); for (i = 1; i <= n; i++) old[a[i]] = 1 }
+            !($0 in old)' "$ZSHRC" > "$tmp"
+        cat "$tmp" > "$ZSHRC"
+        rm -f "$tmp"
+        log_ok "removed the old upd alias from ~/.zshrc; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
+    fi
+}
+
+# An alias wins over a command of the same name, so a leftover upd alias keeps
+# running whatever it says instead of the hooks. The LaunchAgent is unaffected:
+# launchd reads no ~/.zshrc.
+upd_alias_warning() {
+    custom_upd_alias >/dev/null || return 0
+    log_warn "your own upd alias in ~/.zshrc shadows ~/.local/bin/upd in your shell; remove it to use the hooks:"
+    custom_upd_alias | sed 's/^/         /'
 }
 
 install_aliases() {
@@ -864,7 +973,7 @@ ${C_BOLD}Still to do by hand — each tool authenticates separately:${C_RESET}
 ${C_BOLD}Then:${C_RESET}
   exec zsh -l     reload the shell
   upd             confirm every tool updates (also runs daily at 09:00,
-                  log at ~/Library/Logs/upd.log)
+                  log at ~/Library/Logs/upd.log; upd --list shows the hooks)
   cdp add <name>  register this Mac's projects (the registry starts empty)
 
 ${C_BOLD}Optional extras (not covered by upd):${C_RESET}
@@ -954,6 +1063,7 @@ fi
 if [ ${#PLAN[@]} -eq 0 ] && [ "$OPT_UPGRADE" -eq 0 ]; then
     log_ok "everything is already set up — nothing to do"
     rm -f "$STATE_FILE"
+    upd_alias_warning
     offer_skills
     exit 0
 fi
@@ -976,6 +1086,7 @@ rm -f "$STATE_FILE"
 report
 echo
 log_ok "done — log at ${LOG_FILE}"
+upd_alias_warning
 offer_skills
 AI_DEV_PAYLOAD_EOF
 
@@ -1093,33 +1204,6 @@ _cdp() {
 }
 
 compdef _cdp cdp
-AI_DEV_PAYLOAD_EOF
-
-cat > "$AI_DEV_TMP/workstation/shared/ai-dev/macos/upd.sh" <<'AI_DEV_PAYLOAD_EOF'
-#!/bin/bash
-# Updates every agent CLI that ai-dev-setup-macos.sh installs. The setup copies it
-# to ~/.local/bin/upd, and a LaunchAgent runs it daily at 09:00.
-#
-# launchd starts it with a bare PATH and without ~/.zshrc, so it builds its own
-# PATH and loads nvm's default Node rather than a fixed version directory, which a
-# Node upgrade would leave behind.
-
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-export NVM_DIR="$HOME/.nvm"
-# shellcheck source=/dev/null
-[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" --no-use && nvm use default --silent
-
-echo "=== upd $(date '+%Y-%m-%d %H:%M:%S') ==="
-fail=0
-# Each one runs regardless of the others: a single failing updater must not
-# leave the rest stale.
-for cmd in "claude update" "codex update" "pi update" "prime-agent update" \
-           "herdr update" "agy update" "agent-browser upgrade"; do
-    echo "--- $cmd"
-    # shellcheck disable=SC2086
-    $cmd || { echo "!!! FAILED: $cmd"; fail=1; }
-done
-exit "$fail"
 AI_DEV_PAYLOAD_EOF
 
 cat > "$AI_DEV_TMP/shared/lib/project-navigator-lib.sh" <<'AI_DEV_PAYLOAD_EOF'
@@ -1647,6 +1731,254 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings/pi-settings.json" <<
     "showTerminalProgress": true
   }
 }
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/upd.sh" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/bash
+# upd: updates the agent CLIs by running the hooks in ~/.config/upd.d.
+# The ai-dev setups install it as ~/.local/bin/upd on macOS and Linux; on macOS
+# a LaunchAgent also runs it daily at 09:00.
+#
+#   upd              run every hook
+#   upd <name>...    run only these hooks (name without the NN- prefix)
+#   upd --list       list the hooks in run order, and the files that are ignored
+#   upd -h           this help
+#
+# A hook is an executable regular file named NN-name: two digits, a dash, then
+# lowercase letters, digits and dashes. Anything else in the directory is
+# ignored, so renaming a hook to NN-name.disabled turns it off. Hooks run in
+# lexical order, each in its own process, and a failing hook never stops the
+# rest. Exit 0 means ok, 3 means skipped (the hook prints why), anything else
+# means failed. upd exits 1 when a hook failed; skips don't count.
+#
+# The setups own the hooks they install and overwrite them on a re-run, but
+# leave one alone while an NN-name.disabled copy exists. Add your own as a new
+# file, e.g. ~/.config/upd.d/50-mything.
+
+# Must stay bash 3.2 compatible: macOS runs it with /bin/bash.
+
+UPD_D="$HOME/.config/upd.d"
+HOOK_RE='^[0-9][0-9]-[a-z0-9][a-z0-9-]*$'
+
+# launchd starts upd with a bare PATH and no login shell, so hooks get this
+# PATH and nvm's default Node (not a fixed version directory, which a Node
+# upgrade would leave behind). The inherited PATH goes last so a run from a
+# shell still finds everything else.
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+if [ -s "$NVM_DIR/nvm.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$NVM_DIR/nvm.sh" --no-use && nvm use default --silent >/dev/null 2>&1
+fi
+
+if [ -t 1 ]; then
+    C_BOLD=$'\033[1m'; C_GREEN=$'\033[0;32m'; C_RED=$'\033[0;31m'; C_DIM=$'\033[2m'; C_RESET=$'\033[0m'
+else
+    C_BOLD=''; C_GREEN=''; C_RED=''; C_DIM=''; C_RESET=''
+fi
+
+usage() { awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0"; }
+
+# One "file<TAB>reason" line per entry, in run order; the reason is empty for a
+# runnable hook. C locale so the order and the [a-z] ranges don't depend on the
+# user's locale. Dotfiles (editor swap files) are left out entirely.
+scan_dir() {
+    local f why
+    LC_ALL=C
+    cd "$UPD_D" 2>/dev/null || return 0
+    for f in *; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        case "$f" in *$'\t'*|*$'\n'*) continue ;; esac
+        why=""
+        if ! [[ $f =~ $HOOK_RE ]]; then
+            case "$f" in
+                *.disabled) why="disabled" ;;
+                *)          why="not named NN-name" ;;
+            esac
+        elif [ ! -f "$f" ]; then
+            why="not a regular file"
+        elif [ ! -x "$f" ]; then
+            why="not executable"
+        fi
+        printf '%s\t%s\n' "$f" "$why"
+    done
+}
+
+E_FILE=(); E_WHY=()
+while IFS=$'\t' read -r f why; do
+    E_FILE+=("$f"); E_WHY+=("$why")
+done < <(scan_dir)
+
+hook_name() { echo "${1#??-}"; }
+
+in_list() {
+    local needle="$1" x
+    shift
+    for x in "$@"; do [ "$x" = "$needle" ] && return 0; done
+    return 1
+}
+
+runnable_names() {
+    local i out=""
+    for ((i = 0; i < ${#E_FILE[@]}; i++)); do
+        [ -z "${E_WHY[$i]}" ] && out="$out $(hook_name "${E_FILE[$i]}")"
+    done
+    echo "${out# }"
+}
+
+list_hooks() {
+    local i
+    if [ ${#E_FILE[@]} -eq 0 ]; then
+        echo "No hooks in $UPD_D."
+        return 0
+    fi
+    echo "Hooks in $UPD_D, in run order:"
+    for ((i = 0; i < ${#E_FILE[@]}; i++)); do
+        if [ -z "${E_WHY[$i]}" ]; then
+            printf '  %-24s %s\n' "${E_FILE[$i]}" "$(hook_name "${E_FILE[$i]}")"
+        else
+            printf '  %-24s %s\n' "${E_FILE[$i]}" "${C_DIM}ignored: ${E_WHY[$i]}${C_RESET}"
+        fi
+    done
+}
+
+fmt_dur() {
+    local s="$1"
+    if [ "$s" -ge 3600 ]; then
+        printf '%dh%dm%ds' $((s / 3600)) $((s % 3600 / 60)) $((s % 60))
+    elif [ "$s" -ge 60 ]; then
+        printf '%dm%ds' $((s / 60)) $((s % 60))
+    else
+        printf '%ds' "$s"
+    fi
+}
+
+header() {
+    local rule="" n=$((${#1} + 3))
+    while [ "$n" -lt 60 ]; do rule="${rule}─"; n=$((n + 1)); done
+    printf '\n%s[%s] %s%s\n' "$C_BOLD" "$1" "$rule" "$C_RESET"
+}
+
+mode=run
+WANT=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --list)    mode=list ;;
+        --)        shift; WANT+=("$@"); break ;;
+        -*)        echo "upd: unknown option: $1 (see upd -h)" >&2; exit 2 ;;
+        *)         WANT+=("$1") ;;
+    esac
+    shift
+done
+
+if [ "$mode" = list ]; then
+    list_hooks
+    exit 0
+fi
+
+VALID="$(runnable_names)"
+# shellcheck disable=SC2086
+for w in "${WANT[@]}"; do
+    in_list "$w" $VALID && continue
+    for ((i = 0; i < ${#E_FILE[@]}; i++)); do
+        if [ "$(hook_name "${E_FILE[$i]}")" = "$w" ] && [ -n "${E_WHY[$i]}" ]; then
+            echo "upd: hook $w is ignored: ${E_WHY[$i]} (${E_FILE[$i]})" >&2
+            BAD=1
+            continue 2
+        fi
+    done
+    echo "upd: unknown hook: $w" >&2
+    BAD=1
+done
+if [ -n "${BAD:-}" ]; then
+    echo "valid names: ${VALID:-none (no hooks in $UPD_D)}" >&2
+    exit 2
+fi
+
+echo "${C_BOLD}=== upd $(date '+%Y-%m-%d %H:%M:%S') ===${C_RESET}"
+start=$SECONDS
+ok=0; failed=0; skipped=0; FAILS=()
+for ((i = 0; i < ${#E_FILE[@]}; i++)); do
+    [ -z "${E_WHY[$i]}" ] || continue
+    name="$(hook_name "${E_FILE[$i]}")"
+    [ ${#WANT[@]} -eq 0 ] || in_list "$name" "${WANT[@]}" || continue
+    header "$name"
+    t=$SECONDS
+    "$UPD_D/${E_FILE[$i]}"
+    rc=$?
+    took="$(fmt_dur $((SECONDS - t)))"
+    case "$rc" in
+        0)  ok=$((ok + 1))
+            echo "${C_GREEN}✓${C_RESET} $name  ($took)" ;;
+        3)  skipped=$((skipped + 1))
+            echo "${C_DIM}–${C_RESET} $name  skipped" ;;
+        *)  failed=$((failed + 1)); FAILS+=("$name  (exit $rc)")
+            echo "${C_RED}✗${C_RESET} $name  (exit $rc, $took)" ;;
+    esac
+done
+[ -n "$VALID" ] || echo "No hooks to run in $UPD_D (see upd --list)."
+
+echo
+echo "${C_BOLD}=== done in $(fmt_dur $((SECONDS - start))): $ok ok, $failed failed, $skipped skipped ===${C_RESET}"
+for f in "${FAILS[@]}"; do echo "  ${C_RED}✗${C_RESET} $f"; done
+[ "$failed" -eq 0 ]
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/10-claude" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v claude >/dev/null 2>&1 || { echo "claude is not installed"; exit 3; }
+claude update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/20-codex" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v codex >/dev/null 2>&1 || { echo "codex is not installed"; exit 3; }
+codex update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/30-pi" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v pi >/dev/null 2>&1 || { echo "pi is not installed"; exit 3; }
+pi update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/40-prime-agent" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v prime-agent >/dev/null 2>&1 || { echo "prime-agent is not installed"; exit 3; }
+prime-agent update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/50-herdr" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v herdr >/dev/null 2>&1 || { echo "herdr is not installed"; exit 3; }
+herdr update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/60-agy" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v agy >/dev/null 2>&1 || { echo "agy is not installed"; exit 3; }
+agy update || exit 1
+AI_DEV_PAYLOAD_EOF
+
+cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/70-agent-browser" <<'AI_DEV_PAYLOAD_EOF'
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v agent-browser >/dev/null 2>&1 || { echo "agent-browser is not installed"; exit 3; }
+agent-browser upgrade || exit 1
 AI_DEV_PAYLOAD_EOF
 
 chmod +x "$AI_DEV_TMP/workstation/shared/ai-dev/macos/ai-dev-setup-macos.sh"

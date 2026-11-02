@@ -1,0 +1,5 @@
+#!/bin/sh
+# upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
+# passed through: a 3 from the tool would read as a skip.
+command -v claude >/dev/null 2>&1 || { echo "claude is not installed"; exit 3; }
+claude update || exit 1

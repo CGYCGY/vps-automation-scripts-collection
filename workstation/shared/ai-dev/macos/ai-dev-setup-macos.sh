@@ -45,6 +45,14 @@ ALIAS_DEFS=(
     'dc|alias dc="docker compose"'
     'jj|alias jj="just"'
 )
+# upd used to be one of the aliases above, inside the aliases marker block; it
+# is now a command, and an alias would shadow it. Only a line byte-identical to
+# one this script added is removed (the markers stay, as on Linux): anything
+# else is the user's own and is kept, with a warning. This script only ever
+# wrote this one version (git log -p -G'alias upd').
+UPD_ALIASES_OLD=(
+    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
+)
 
 # Project navigation (cdp): install and fallback copy live in the shared helper,
 # which the projects module uses too. A lone copy of this script has no helper;
@@ -78,11 +86,13 @@ CODEX_CONFIG="$HOME/.codex/config.toml"
 PI_DEFAULTS="${SCRIPT_DIR}/../agent-settings/pi-settings.json"
 PI_SETTINGS="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json"
 
-# The updater, installed as a command (not an alias) so the LaunchAgent can run
-# it: launchd reads no ~/.zshrc. Hardcoded to 09:00 daily; launchd runs a missed
-# slot on wake.
-UPD_SRC="${SCRIPT_DIR}/upd.sh"
+# The updater, shared with the Linux setup: a runner plus one hook per agent
+# CLI. A command, not an alias, so the LaunchAgent can run it: launchd reads no
+# ~/.zshrc. Hardcoded to 09:00 daily; launchd runs a missed slot on wake.
+UPD_SRC="${SCRIPT_DIR}/../upd/upd.sh"
+UPD_HOOKS_SRC="${SCRIPT_DIR}/../upd/hooks"
 UPD_FILE="$HOME/.local/bin/upd"
+UPD_D="$HOME/.config/upd.d"
 UPD_LABEL="local.ai-dev.upd"
 UPD_PLIST="$HOME/Library/LaunchAgents/${UPD_LABEL}.plist"
 UPD_LOG="$HOME/Library/Logs/upd.log"
@@ -101,7 +111,7 @@ LOG_FILE="${STATE_DIR}/setup.log"
 MARKER_BEGIN="# >>> new-device-setup >>>"
 MARKER_END="# <<< new-device-setup <<<"
 
-STEPS=(homebrew nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-schedule project-navigator)
+STEPS=(homebrew nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-hooks upd-alias upd-schedule project-navigator)
 
 OPT_YES=0; OPT_UPGRADE=0; OPT_FORCE=0; OPT_STATUS=0; OPT_SKILLS=1
 
@@ -264,6 +274,32 @@ detect_aliases() {
     return 1
 }
 
+old_upd_aliases() { printf '%s\n' "${UPD_ALIASES_OLD[@]}"; }
+
+has_old_upd_alias() { grep -qxF -f <(old_upd_aliases) "$ZSHRC" 2>/dev/null; }
+
+# Lines in ~/.zshrc that define upd and are not one this script added.
+custom_upd_alias() {
+    grep -E "^[[:space:]]*alias[[:space:]]+upd=" "$ZSHRC" 2>/dev/null \
+        | grep -vxF -f <(old_upd_aliases)
+}
+
+detect_upd_alias() {
+    local custom=""
+    custom_upd_alias >/dev/null && custom=1
+    if has_old_upd_alias; then
+        DETAIL="will remove the old upd alias from ~/.zshrc"
+        [ -n "$custom" ] && DETAIL="${DETAIL}; another upd alias there is kept"
+        return 1
+    fi
+    if [ -n "$custom" ]; then
+        DETAIL="your own upd alias in ~/.zshrc is kept, and shadows ~/.local/bin/upd"
+        return 2
+    fi
+    DETAIL="no upd alias in ~/.zshrc"
+    return 0
+}
+
 # The six tools all detect the same way: on PATH or not.
 detect_tool() {
     if have "$1"; then
@@ -322,10 +358,44 @@ detect_upd() {
         return 2
     fi
     if cmp -s "$UPD_SRC" "$UPD_FILE" 2>/dev/null; then
-        DETAIL="~/.local/bin/upd matches"
+        DETAIL="matches the tracked runner"
         return 0
     fi
-    DETAIL="will install/update ~/.local/bin/upd"
+    DETAIL="will install/update the runner in ~/.local/bin"
+    return 1
+}
+
+# Prints the tracked hooks that are missing, outdated or not executable in
+# ~/.config/upd.d, one file name per line. A hook with an NN-name.disabled copy
+# beside it was turned off by the user and is never put back.
+pending_upd_hooks() {
+    local src h
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -f "$src" ] || continue
+        h="${src##*/}"
+        [ -e "$UPD_D/$h.disabled" ] && continue
+        if ! cmp -s "$src" "$UPD_D/$h" 2>/dev/null || [ ! -x "$UPD_D/$h" ]; then
+            echo "$h"
+        fi
+    done
+}
+
+detect_upd_hooks() {
+    if [ ! -d "$UPD_HOOKS_SRC" ]; then
+        DETAIL="$NO_SOURCES"
+        return 2
+    fi
+    local pending disabled="" src
+    pending="$(pending_upd_hooks | tr '\n' ' ')"
+    for src in "$UPD_HOOKS_SRC"/[0-9][0-9]-*; do
+        [ -e "$UPD_D/${src##*/}.disabled" ] && disabled="${disabled} ${src##*/}"
+    done
+    if [ -z "$pending" ]; then
+        DETAIL="all hooks in ~/.config/upd.d match"
+        [ -n "$disabled" ] && DETAIL="${DETAIL}; disabled by you:${disabled}"
+        return 0
+    fi
+    DETAIL="will install/update: ${pending% }"
     return 1
 }
 
@@ -392,6 +462,12 @@ detect_npm_allow_scripts() {
     if ! have npm; then
         DETAIL="will allow agent-browser's install script"
         return 1
+    fi
+    if ! npm config ls -l 2>/dev/null | grep -q '^allow-scripts '; then
+        # Older npm 11 (e.g. 11.6) has no such option and runs every install
+        # script anyway; `npm config set` would fail on it.
+        DETAIL="npm $(npm --version 2>/dev/null) runs install scripts without it"
+        return 0
     fi
     case ",$(npm config get allow-scripts 2>/dev/null | tr -d ' ')," in
         *,agent-browser,*) DETAIL="agent-browser allowed"; return 0 ;;
@@ -713,7 +789,17 @@ install_project_navigator() { pn_install; }
 install_upd() {
     mkdir -p "$(dirname "$UPD_FILE")"
     install -m 0755 "$UPD_SRC" "$UPD_FILE"
-    log_ok "installed upd.sh -> $UPD_FILE"
+    log_ok "installed upd -> $UPD_FILE"
+}
+
+# The bundle unpacks its files without the x bit, so the mode is set here.
+install_upd_hooks() {
+    local h
+    mkdir -p "$UPD_D"
+    for h in $(pending_upd_hooks); do
+        install -m 0755 "$UPD_HOOKS_SRC/$h" "$UPD_D/$h"
+        log_ok "installed upd hook $h -> $UPD_D"
+    done
 }
 
 # bootstrap refuses a label that is already loaded, so unload any old copy first.
@@ -724,6 +810,29 @@ install_upd_schedule() {
     launchctl bootout "${domain}/${UPD_LABEL}" 2>/dev/null || true
     launchctl bootstrap "$domain" "$UPD_PLIST"
     log_ok "upd scheduled daily at 09:00 ($UPD_PLIST), log at $UPD_LOG"
+}
+
+# Self-contained rather than reading detect_upd_alias's result: --force skips detection.
+install_upd_alias() {
+    local tmp
+    if has_old_upd_alias; then
+        backup_once "$ZSHRC"
+        tmp="$(mktemp)"
+        UPD_OLD="$(old_upd_aliases)" awk 'BEGIN { n = split(ENVIRON["UPD_OLD"], a, "\n"); for (i = 1; i <= n; i++) old[a[i]] = 1 }
+            !($0 in old)' "$ZSHRC" > "$tmp"
+        cat "$tmp" > "$ZSHRC"
+        rm -f "$tmp"
+        log_ok "removed the old upd alias from ~/.zshrc; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
+    fi
+}
+
+# An alias wins over a command of the same name, so a leftover upd alias keeps
+# running whatever it says instead of the hooks. The LaunchAgent is unaffected:
+# launchd reads no ~/.zshrc.
+upd_alias_warning() {
+    custom_upd_alias >/dev/null || return 0
+    log_warn "your own upd alias in ~/.zshrc shadows ~/.local/bin/upd in your shell; remove it to use the hooks:"
+    custom_upd_alias | sed 's/^/         /'
 }
 
 install_aliases() {
@@ -847,7 +956,7 @@ ${C_BOLD}Still to do by hand — each tool authenticates separately:${C_RESET}
 ${C_BOLD}Then:${C_RESET}
   exec zsh -l     reload the shell
   upd             confirm every tool updates (also runs daily at 09:00,
-                  log at ~/Library/Logs/upd.log)
+                  log at ~/Library/Logs/upd.log; upd --list shows the hooks)
   cdp add <name>  register this Mac's projects (the registry starts empty)
 
 ${C_BOLD}Optional extras (not covered by upd):${C_RESET}
@@ -937,6 +1046,7 @@ fi
 if [ ${#PLAN[@]} -eq 0 ] && [ "$OPT_UPGRADE" -eq 0 ]; then
     log_ok "everything is already set up — nothing to do"
     rm -f "$STATE_FILE"
+    upd_alias_warning
     offer_skills
     exit 0
 fi
@@ -959,4 +1069,5 @@ rm -f "$STATE_FILE"
 report
 echo
 log_ok "done — log at ${LOG_FILE}"
+upd_alias_warning
 offer_skills

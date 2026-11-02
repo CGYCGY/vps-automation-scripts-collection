@@ -6,9 +6,9 @@
 #   macos/ai-dev-setup-macos-standalone.sh  macOS, runs macos/ai-dev-setup-macos.sh
 #
 # Each bundle unpacks its payload in the same layout as the repository, so the
-# setup script resolves agent-instructions/, agent-settings/, claude/ and the
-# shared project-navigator helper through its own SCRIPT_DIR exactly as it does
-# in a checkout, and stays bundle-unaware.
+# setup script resolves agent-instructions/, agent-settings/, claude/, upd/ and
+# the shared project-navigator helper through its own SCRIPT_DIR exactly as it
+# does in a checkout, and stays bundle-unaware.
 #
 # Output is byte-deterministic — rebuilding without a source change produces no
 # diff — so nothing emitted below may carry a timestamp, hostname or path.
@@ -36,11 +36,18 @@ LINUX_PAYLOAD=(
     $AI/agent-settings/claude-settings.json
     $AI/agent-settings/codex-config.toml
     $AI/agent-settings/pi-settings.json
+    $AI/upd/upd.sh
+    $AI/upd/hooks/10-claude
+    $AI/upd/hooks/20-codex
+    $AI/upd/hooks/30-pi
+    $AI/upd/hooks/40-prime-agent
+    $AI/upd/hooks/50-herdr
+    $AI/upd/hooks/60-agy
+    $AI/upd/hooks/70-agent-browser
 )
 MACOS_PAYLOAD=(
     $AI/macos/ai-dev-setup-macos.sh
     $AI/macos/project-navigator.zsh
-    $AI/macos/upd.sh
     shared/lib/project-navigator-lib.sh
     $AI/agent-instructions/CLAUDE.md
     $AI/agent-instructions/AGENTS.md
@@ -49,6 +56,14 @@ MACOS_PAYLOAD=(
     $AI/agent-settings/claude-settings.json
     $AI/agent-settings/codex-config.toml
     $AI/agent-settings/pi-settings.json
+    $AI/upd/upd.sh
+    $AI/upd/hooks/10-claude
+    $AI/upd/hooks/20-codex
+    $AI/upd/hooks/30-pi
+    $AI/upd/hooks/40-prime-agent
+    $AI/upd/hooks/50-herdr
+    $AI/upd/hooks/60-agy
+    $AI/upd/hooks/70-agent-browser
 )
 
 # A payload line equal to this would close its heredoc early and corrupt the
@@ -69,6 +84,18 @@ check_sources() {
         if [ -n "$(tail -c1 "$path")" ]; then
             die "$f does not end in a newline"
         fi
+    done
+}
+
+# The setups install every file in upd/hooks, so a hook left out of a payload
+# list would be silently missing from that bundle.
+check_hooks() {
+    local h
+    for h in "$SCRIPT_DIR"/upd/hooks/*; do
+        case " $* " in
+            *" $AI/upd/hooks/${h##*/} "*) ;;
+            *) die "upd/hooks/${h##*/} is missing from a payload list" ;;
+        esac
     done
 }
 
@@ -152,6 +179,9 @@ case "${1:-}" in
     -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
 esac
+
+check_hooks "${LINUX_PAYLOAD[@]}"
+check_hooks "${MACOS_PAYLOAD[@]}"
 
 stale=0
 build ai-dev-standalone.sh "AI development toolchain setup" "${LINUX_PAYLOAD[@]}"

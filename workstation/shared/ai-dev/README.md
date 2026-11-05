@@ -175,12 +175,10 @@ change one, disable it and add your own under a new name.
 ### The Old `upd` Alias
 
 `upd` used to be an alias in `~/.bash_aliases`, and an alias would hide the
-new command. The `upd-alias` step removes the alias line this script used to
-add (either version: with or without `agent-browser upgrade`), but only when
-it is byte-identical. `~/.bash_aliases` is backed up first.
-An `alias upd=` line you changed is kept, and the setup warns that it shadows
-`upd`; remove it yourself. Either way, open a new shell (or run `unalias upd`)
-before running `upd`.
+new command. The `upd-alias` step removes every `alias upd=` line there,
+including ones you edited, and prints the lines it removed. `~/.bash_aliases`
+is backed up first. Open a new shell (or run `unalias upd`) before running
+`upd`.
 
 ## Regenerating the Standalone File
 

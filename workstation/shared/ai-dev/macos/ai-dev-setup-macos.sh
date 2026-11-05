@@ -46,13 +46,9 @@ ALIAS_DEFS=(
     'jj|alias jj="just"'
 )
 # upd used to be one of the aliases above, inside the aliases marker block; it
-# is now a command, and an alias would shadow it. Only a line byte-identical to
-# one this script added is removed (the markers stay, as on Linux): anything
-# else is the user's own and is kept, with a warning. This script only ever
-# wrote this one version (git log -p -G'alias upd').
-UPD_ALIASES_OLD=(
-    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
-)
+# is now a command, and any alias of that name would shadow it. So every upd
+# alias line goes, hand-edited ones too; the markers stay.
+UPD_ALIAS_RE='^[[:space:]]*alias[[:space:]]+upd='
 
 # Project navigation (cdp): install and fallback copy live in the shared helper,
 # which the projects module uses too. A lone copy of this script has no helper;
@@ -274,27 +270,10 @@ detect_aliases() {
     return 1
 }
 
-old_upd_aliases() { printf '%s\n' "${UPD_ALIASES_OLD[@]}"; }
-
-has_old_upd_alias() { grep -qxF -f <(old_upd_aliases) "$ZSHRC" 2>/dev/null; }
-
-# Lines in ~/.zshrc that define upd and are not one this script added.
-custom_upd_alias() {
-    grep -E "^[[:space:]]*alias[[:space:]]+upd=" "$ZSHRC" 2>/dev/null \
-        | grep -vxF -f <(old_upd_aliases)
-}
-
 detect_upd_alias() {
-    local custom=""
-    custom_upd_alias >/dev/null && custom=1
-    if has_old_upd_alias; then
-        DETAIL="will remove the old upd alias from ~/.zshrc"
-        [ -n "$custom" ] && DETAIL="${DETAIL}; another upd alias there is kept"
+    if grep -qE "$UPD_ALIAS_RE" "$ZSHRC" 2>/dev/null; then
+        DETAIL="will remove the upd alias from ~/.zshrc (it shadows ~/.local/bin/upd)"
         return 1
-    fi
-    if [ -n "$custom" ]; then
-        DETAIL="your own upd alias in ~/.zshrc is kept, and shadows ~/.local/bin/upd"
-        return 2
     fi
     DETAIL="no upd alias in ~/.zshrc"
     return 0
@@ -815,24 +794,16 @@ install_upd_schedule() {
 # Self-contained rather than reading detect_upd_alias's result: --force skips detection.
 install_upd_alias() {
     local tmp
-    if has_old_upd_alias; then
-        backup_once "$ZSHRC"
-        tmp="$(mktemp)"
-        UPD_OLD="$(old_upd_aliases)" awk 'BEGIN { n = split(ENVIRON["UPD_OLD"], a, "\n"); for (i = 1; i <= n; i++) old[a[i]] = 1 }
-            !($0 in old)' "$ZSHRC" > "$tmp"
-        cat "$tmp" > "$ZSHRC"
-        rm -f "$tmp"
-        log_ok "removed the old upd alias from ~/.zshrc; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
-    fi
-}
-
-# An alias wins over a command of the same name, so a leftover upd alias keeps
-# running whatever it says instead of the hooks. The LaunchAgent is unaffected:
-# launchd reads no ~/.zshrc.
-upd_alias_warning() {
-    custom_upd_alias >/dev/null || return 0
-    log_warn "your own upd alias in ~/.zshrc shadows ~/.local/bin/upd in your shell; remove it to use the hooks:"
-    custom_upd_alias | sed 's/^/         /'
+    grep -qE "$UPD_ALIAS_RE" "$ZSHRC" 2>/dev/null || return 0
+    backup_once "$ZSHRC"
+    log_ok "removing from ~/.zshrc:"
+    grep -E "$UPD_ALIAS_RE" "$ZSHRC" | sed 's/^/         /'
+    tmp="$(mktemp)"
+    # grep -v exits 1 when the alias was the file's only line.
+    grep -vE "$UPD_ALIAS_RE" "$ZSHRC" > "$tmp" || true
+    cat "$tmp" > "$ZSHRC"
+    rm -f "$tmp"
+    log_ok "removed; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
 }
 
 install_aliases() {
@@ -1046,7 +1017,6 @@ fi
 if [ ${#PLAN[@]} -eq 0 ] && [ "$OPT_UPGRADE" -eq 0 ]; then
     log_ok "everything is already set up — nothing to do"
     rm -f "$STATE_FILE"
-    upd_alias_warning
     offer_skills
     exit 0
 fi
@@ -1069,5 +1039,4 @@ rm -f "$STATE_FILE"
 report
 echo
 log_ok "done — log at ${LOG_FILE}"
-upd_alias_warning
 offer_skills

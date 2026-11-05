@@ -58,11 +58,10 @@ asks for your password once so Homebrew can install.
 | `upd-schedule` | A LaunchAgent (`~/Library/LaunchAgents/local.ai-dev.upd.plist`) that runs `upd` daily at 09:00, logging to `~/Library/Logs/upd.log` |
 | `project-navigator` | The zsh `cdp` from [CGYCGY/shell-utils](https://github.com/CGYCGY/shell-utils), installed to `~/.zsh/project-navigator.zsh` |
 
-`upd` used to be an alias in `~/.zshrc`. The `upd-alias` step removes that
-line only when it is byte-identical to the one this script added, after a
-backup of `~/.zshrc`; the marker lines around it stay. An `alias upd=` line you
-changed is kept, and the setup warns that it shadows `upd` in your shell (the
-LaunchAgent is unaffected). Open a new shell, or run `unalias upd`, afterwards.
+`upd` used to be an alias in `~/.zshrc`. The `upd-alias` step removes every
+`alias upd=` line there, including ones you edited, after a backup of
+`~/.zshrc`, and prints the lines it removed; the marker lines around it stay.
+Open a new shell, or run `unalias upd`, afterwards.
 
 Every vendor installer is downloaded to a file before it runs. macOS `curl`
 (LibreSSL) sometimes drops the connection, and a `curl | bash` pipe would then

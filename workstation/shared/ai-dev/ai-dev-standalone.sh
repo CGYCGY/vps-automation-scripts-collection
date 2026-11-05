@@ -62,15 +62,10 @@ ALIAS_DEFS=(
     'dc|alias dc="docker compose"'
     'jj|alias jj="just"'
 )
-# upd used to be one of the aliases above; it is now a command, and an alias
-# would shadow it. Only a line byte-identical to one this script added is
-# removed: anything else is the user's own and is kept, with a warning. Every
-# version it ever wrote (git log -p -G'alias upd'): before agent-browser, and
-# after.
-UPD_ALIASES_OLD=(
-    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update"'
-    'alias upd="claude update && codex update && pi update && prime-agent update && herdr update && agy update && agent-browser upgrade"'
-)
+# upd used to be one of the aliases above; it is now a command, and any alias
+# of that name would shadow it. So every upd alias line goes, hand-edited ones
+# too (devices drifted from what this script wrote).
+UPD_ALIAS_RE='^[[:space:]]*alias[[:space:]]+upd='
 
 # The updater, shared with the macOS setup: a runner plus one hook per agent CLI.
 UPD_SRC="${SCRIPT_DIR}/upd/upd.sh"
@@ -265,27 +260,10 @@ detect_aliases() {
     return 1
 }
 
-old_upd_aliases() { printf '%s\n' "${UPD_ALIASES_OLD[@]}"; }
-
-has_old_upd_alias() { grep -qxF -f <(old_upd_aliases) "$HOME/.bash_aliases" 2>/dev/null; }
-
-# Lines in ~/.bash_aliases that define upd and are not one this script added.
-custom_upd_alias() {
-    grep -E "^[[:space:]]*alias[[:space:]]+upd=" "$HOME/.bash_aliases" 2>/dev/null \
-        | grep -vxF -f <(old_upd_aliases)
-}
-
 detect_upd_alias() {
-    local custom=""
-    custom_upd_alias >/dev/null && custom=1
-    if has_old_upd_alias; then
-        DETAIL="will remove the old upd alias from ~/.bash_aliases"
-        [ -n "$custom" ] && DETAIL="${DETAIL}; another upd alias there is kept"
+    if grep -qE "$UPD_ALIAS_RE" "$HOME/.bash_aliases" 2>/dev/null; then
+        DETAIL="will remove the upd alias from ~/.bash_aliases (it shadows ~/.local/bin/upd)"
         return 1
-    fi
-    if [ -n "$custom" ]; then
-        DETAIL="your own upd alias in ~/.bash_aliases is kept, and shadows ~/.local/bin/upd"
-        return 2
     fi
     DETAIL="no upd alias in ~/.bash_aliases"
     return 0
@@ -730,23 +708,16 @@ install_upd_hooks() {
 # Self-contained rather than reading detect_upd_alias's result: --force skips detection.
 install_upd_alias() {
     local f="$HOME/.bash_aliases" tmp
-    if has_old_upd_alias; then
-        backup_once "$f"
-        tmp="$(mktemp)"
-        UPD_OLD="$(old_upd_aliases)" awk 'BEGIN { n = split(ENVIRON["UPD_OLD"], a, "\n"); for (i = 1; i <= n; i++) old[a[i]] = 1 }
-            !($0 in old)' "$f" > "$tmp"
-        cat "$tmp" > "$f"
-        rm -f "$tmp"
-        log_ok "removed the old upd alias from ~/.bash_aliases; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
-    fi
-}
-
-# An alias wins over a command of the same name, so a leftover upd alias keeps
-# running whatever it says instead of the hooks.
-upd_alias_warning() {
-    custom_upd_alias >/dev/null || return 0
-    log_warn "your own upd alias in ~/.bash_aliases shadows ~/.local/bin/upd; remove it to use the hooks:"
-    custom_upd_alias | sed 's/^/         /'
+    grep -qE "$UPD_ALIAS_RE" "$f" 2>/dev/null || return 0
+    backup_once "$f"
+    log_ok "removing from ~/.bash_aliases:"
+    grep -E "$UPD_ALIAS_RE" "$f" | sed 's/^/         /'
+    tmp="$(mktemp)"
+    # grep -v exits 1 when the alias was the file's only line.
+    grep -vE "$UPD_ALIAS_RE" "$f" > "$tmp" || true
+    cat "$tmp" > "$f"
+    rm -f "$tmp"
+    log_ok "removed; open a new shell (or run: unalias upd) to use ~/.local/bin/upd"
 }
 
 install_aliases() {
@@ -902,7 +873,6 @@ EOF
 }
 
 skip_notes() {
-    upd_alias_warning
     is_skipped agent-browser || return 0
     echo
     log_warn "$AB_SKIP_NOTE"

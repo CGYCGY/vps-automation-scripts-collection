@@ -2,6 +2,8 @@
 
 A runbook for an agent. Follow it to add or remove models in the list that pi
 and prime-agent get from the hub.
+Claude Code's own picker is handled differently: see
+[Claude Models](#claude-models).
 
 The list is one public gist file:
 
@@ -50,7 +52,8 @@ cliproxy-hub-sync --json | jq -r '.models[].id'
 
 - Add only models the hub lists in step 1. The sync drops any others anyway.
 - The user's current policy: **GPT-6 and newer only**. Leave out older GPT
-  models and Claude models (Claude Code reaches those directly).
+  models and Claude models (Claude Code reaches those directly; see
+  [Claude Models](#claude-models)).
 - Remove a model the hub no longer lists, or one the user asks to drop.
 - Ask the user when the order of a new model isn't obvious.
 
@@ -167,3 +170,61 @@ They are set per tool.
    uses the feature, such as a tool call, with
    `pi -p "list the files here"`, and check it works.
 4. If it breaks, put the old value back the same way.
+
+## Claude Models
+
+Normally there is nothing to maintain. No machine turns on Claude Code's
+gateway discovery, and the hub doesn't filter Claude models, so `/model` shows
+the list that ships with Claude Code. A Claude Code update brings new models
+into it.
+
+When Anthropic ships a new Claude model:
+
+1. On a client, update Claude Code (`claude update`), start a new session
+   and open `/model`. If the model is there, you're done.
+2. If it isn't there yet, `claude --model <id>` still reaches it, once the
+   hub knows it (see step 3). Usually wait a day or two for the update. Do the
+   rest only if the user wants it in the picker before then.
+3. Update the hub, so it knows the model: on macOS `brew upgrade cliproxyapi`
+   and restart it, on Linux run `cliproxy-hub-server.sh` again (see
+   [server/README.md](server/README.md#restart-and-logs)). Check that the
+   hub lists it, with the step 1 command above.
+4. On the hub machine, add this to `~/.cli-proxy-api/config.yaml`. The hub
+   reloads the file by itself.
+
+   ```yaml
+   oauth:
+     excluded-models:
+       claude:
+         - "claude-3-*"
+         - "claude-*-4-*"
+         - "claude-opus-5"
+         # ...every Claude id the hub lists except the newest of each family
+   upstream:
+     claude:
+       disable-cloaking-model-list: true
+   ```
+
+   Put `excluded-models` under the existing `oauth:` key, not in a second
+   one. Discovery shows every Claude id the hub lists. Without these keys the
+   picker would show every old version, plus GPT models under fake
+   `claude-fable-5-dd-…` names. Excluded models are also refused, so a
+   Claude Code row that still points at an old version stops working until
+   step 6.
+5. On each client that should show it, add
+   `"CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"` to `env` in
+   `~/.claude/settings.json` and start a new session. The model shows as
+   "`<name>` · From gateway". Fable is a special case: while the hub lists any
+   Fable model, Claude Code shows only the gateway's Fable rows and hides its
+   own.
+6. Once Claude Code updates and lists the model, undo steps 4 and 5: remove
+   the env var on each client, delete `~/.claude/cache/gateway-models.json`,
+   remove the two hub keys, then start a new session and check `/model`.
+
+A running session, and any `claude` it starts, keeps the env var it started
+with. Check in a new terminal.
+
+A model can be refused even though the hub lists it. The hub tells Anthropic
+that requests come from a fixed Claude Code version, unless the caller is
+Claude Code itself. A new model that needs a newer version then fails for pi
+or scripts, but not for Claude Code. Updating the hub usually fixes this.

@@ -99,6 +99,19 @@ Writes go through a temp file in the same folder, so a file is never half
 written, and keep an existing file's mode. A file that isn't valid JSON or TOML is
 named and left alone; the other tools are still set up.
 
+## Claude's Model Picker
+
+Claude Code's `/model` list comes from Claude Code itself: the list each
+release ships. Through the hub it stops downloading the newest list from
+Anthropic. A new model shows once Claude Code updates, usually within a day
+or two. Until then, `claude --model <id>` reaches it.
+
+Claude Code can build the picker from the hub instead
+(`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`), but the script doesn't turn
+that on. It adds "From gateway" rows next to the normal ones, and replaces the
+normal Fable row. Use it only for a model Claude Code is late with, and turn it
+off again; see [UPDATING-MODELS.md](UPDATING-MODELS.md#claude-models).
+
 ## The Real Test
 
 At the end it checks the hub with `GET <URL>/v1/models`. It tells "no answer"

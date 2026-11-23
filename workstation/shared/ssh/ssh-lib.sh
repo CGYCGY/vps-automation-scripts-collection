@@ -27,6 +27,8 @@ git_status_rows() {
     else status_row git-identity missing ""; fi
     if insteadof_set; then status_row git-ssh-urls present "GitHub https URLs use SSH"
     else status_row git-ssh-urls missing ""; fi
+    if [ "$(git_global init.defaultBranch)" = main ]; then status_row git-default-branch present "main"
+    else status_row git-default-branch missing ""; fi
 }
 
 ask_git_plan() {
@@ -42,7 +44,9 @@ apply_git_settings() {
     [ -n "${GIT_NAME:-}" ] && git config --global user.name "$GIT_NAME"
     [ -n "${GIT_EMAIL:-}" ] && git config --global user.email "$GIT_EMAIL"
     git config --global url."git@github.com:".insteadOf "https://github.com/"
-    log_ok "Identity ${GIT_NAME:-?} <${GIT_EMAIL:-?}>; GitHub https URLs use SSH"
+    # Matches GitHub's default; only names the first branch of a new git init.
+    git config --global init.defaultBranch main
+    log_ok "Identity ${GIT_NAME:-?} <${GIT_EMAIL:-?}>; GitHub https URLs use SSH; new repos start on main"
 }
 
 key_comment() { echo "${GIT_EMAIL:-$(id -un)@$(hostname -s)}"; }

@@ -33,7 +33,7 @@ run that first (see the root README's Linux Workstation workflow).
 
 | Module | What it does |
 |--------|--------------|
-| `ssh.sh` | Git identity, GitHub https URLs through SSH, and a GitHub key at `~/.ssh/id_ed25519`. The key has no passphrase: there is no Keychain to remember one. With no terminal, it prints the key and leaves the "add it to GitHub" step for the summary |
+| `ssh.sh` | Git identity, GitHub https URLs through SSH, `main` as the first branch of new repos, and a GitHub key at `~/.ssh/id_ed25519`. The key has no passphrase: there is no Keychain to remember one. With no terminal, it prints the key and leaves the "add it to GitHub" step for the summary |
 | `apps.sh` | git-crypt, qrencode, stow |
 | `ai-dev.sh` | Runs [the AI dev toolchain setup](../shared/ai-dev/README.md) unattended. `--upgrade` and `--force` given to `workstation/setup.sh` are passed on to it |
 | [`projects.sh`](../shared/projects/README.md) | Optional, one question. Clones the repos in your projects list and registers each name with `cdp` |

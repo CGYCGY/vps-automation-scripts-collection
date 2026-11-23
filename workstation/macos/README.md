@@ -39,7 +39,7 @@ macOS ships, so nothing has to be installed first.
 | `power.sh` | On power: no sleep, and restart after a power cut. Defaults to no on a laptop |
 | `finder.sh` | Finder shows hidden files |
 | `zed.sh` | Merges `zed-settings.json` into Zed's settings when Zed is installed: panel docks, Ayu themes, telemetry off. Only values that differ from Zed's defaults are tracked. The rewrite drops the file's comments, so the original is kept as a `.backup.*` copy |
-| `ssh.sh` | Git identity, GitHub https URLs through SSH, a GitHub key in the Keychain, and Remote Login off |
+| `ssh.sh` | Git identity, GitHub https URLs through SSH, `main` as the first branch of new repos, a GitHub key in the Keychain, and Remote Login off |
 | [`projects.sh`](../shared/projects/README.md) | Optional, one question. Clones the repos in your projects list and registers each name with `cdp` |
 | [`skills.sh`](../shared/skills/README.md) | Optional, one question. Links each agent skill into `~/.claude/skills` from your projects checkout, or from a clone in `~/.gylab/<repo>`; the library catalog is cloned straight to `~/.claude/skills/library` |
 | [`cliproxy-hub.sh`](../shared/cliproxy-hub/README.md) | Optional, one question (default No). Points Claude Code, Codex, pi and prime-agent at a cliproxy-hub, keeps the pi and prime-agent model lists in sync through `upd`, then runs a real prompt per tool |

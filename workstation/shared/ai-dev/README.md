@@ -73,7 +73,8 @@ replaced.
 
 It merges the author's agent settings from `agent-settings/` into
 `~/.claude/settings.json`, `~/.codex/config.toml` and `~/.pi/agent/settings.json`:
-permission mode, theme, plugins, the Codex status line, pi's compaction and
+permission mode, theme, plugins, no Claude co-author or session lines in
+commits and PRs, the Codex status line, pi's compaction and
 telemetry, and similar. The tracked keys win; every other
 key the machine has is kept, including Codex's own `[projects."…"]` tables.
 Model, effort and pi's provider are deliberately left out, because they change too often.

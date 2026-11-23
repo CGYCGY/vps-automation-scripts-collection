@@ -1659,6 +1659,11 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings/claude-settings.json
   "theme": "dark",
   "autoCompactEnabled": false,
   "agentPushNotifEnabled": true,
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "enabledPlugins": {
     "warp@claude-code-warp": true
   },

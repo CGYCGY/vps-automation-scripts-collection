@@ -79,6 +79,14 @@ telemetry, and similar. The tracked keys win; every other
 key the machine has is kept, including Codex's own `[projects."…"]` tables.
 Model, effort and pi's provider are deliberately left out, because they change too often.
 
+Claude Code gets language servers (LSP) for TypeScript and Python: go-to-definition,
+find-references and type errors after each edit. The `lsp` step runs
+`bun add -g typescript@latest pyright` and installs the `tsgo-lsp` and
+`pyright-venv-lsp` plugins from
+[CGYCGY/claude-lsp-plugins](https://github.com/CGYCGY/claude-lsp-plugins), which
+use each project's own TypeScript 7 and `.venv`. On macOS it also installs the
+official `swift-lsp`. Edit `LSP_PLUGINS` near the top of the script to change the list.
+
 Before agent-browser installs, `agent-browser` is added to npm's
 `allow-scripts` list in `~/.npmrc`. npm 11 skips the install scripts of global
 packages that aren't on that list. Where agent-browser is skipped, so is this.
@@ -105,6 +113,7 @@ On macOS a LaunchAgent also runs it daily at 09:00; on Linux you run it yourself
 | `50-herdr` | `herdr update` |
 | `60-agy` | `agy update` |
 | `70-agent-browser` | `agent-browser upgrade` |
+| `80-lsp` | `bun add -g typescript@latest pyright@latest`, then updates the claude-lsp-plugins plugins |
 
 A hook whose tool isn't installed is skipped. Other modules add their own:
 the [cliproxy-hub client](../cliproxy-hub/README.md) adds `90-cliproxy-hub`.

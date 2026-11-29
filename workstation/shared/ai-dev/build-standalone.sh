@@ -44,6 +44,7 @@ LINUX_PAYLOAD=(
     $AI/upd/hooks/50-herdr
     $AI/upd/hooks/60-agy
     $AI/upd/hooks/70-agent-browser
+    $AI/upd/hooks/80-lsp
 )
 MACOS_PAYLOAD=(
     $AI/macos/ai-dev-setup-macos.sh
@@ -64,6 +65,7 @@ MACOS_PAYLOAD=(
     $AI/upd/hooks/50-herdr
     $AI/upd/hooks/60-agy
     $AI/upd/hooks/70-agent-browser
+    $AI/upd/hooks/80-lsp
 )
 
 # A payload line equal to this would close its heredoc early and corrupt the

@@ -94,7 +94,14 @@ LOG_FILE="${STATE_DIR}/setup.log"
 MARKER_BEGIN="# >>> new-device-setup >>>"
 MARKER_END="# <<< new-device-setup <<<"
 
-STEPS=(apt-packages nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser agent-instructions claude-statusline agent-settings aliases upd upd-hooks upd-alias project-navigator)
+# "marketplace repo|plugin id" for the lsp step. The claude-lsp-plugins ones run
+# each project's own TypeScript 7 and .venv; their servers come from bun.
+LSP_PLUGINS=(
+    'CGYCGY/claude-lsp-plugins|tsgo-lsp@claude-lsp-plugins'
+    'CGYCGY/claude-lsp-plugins|pyright-venv-lsp@claude-lsp-plugins'
+)
+
+STEPS=(apt-packages nvm node bun shell-path claude codex pi prime-agent herdr agy npm-allow-scripts agent-browser lsp agent-instructions claude-statusline agent-settings aliases upd upd-hooks upd-alias project-navigator)
 
 OPT_YES=0; OPT_UPGRADE=0; OPT_FORCE=0; OPT_STATUS=0; OPT_SKILLS=1
 
@@ -324,6 +331,38 @@ detect_agent_browser() {
         DETAIL="$AB_SKIP_REASON"
         return 2
     fi
+    return 1
+}
+
+# Language servers for Claude Code: the plugins only point it at server commands,
+# so both halves are needed. typescript must be 7+ (it carries the server), which
+# a fresh install always is; upd's 80-lsp keeps it there.
+lsp_servers_present() {
+    local bin
+    have bun && bin="$(bun pm bin -g 2>/dev/null)" \
+        && [ -x "$bin/tsc" ] && [ -x "$bin/pyright-langserver" ]
+}
+
+# Prints the LSP_PLUGINS ids not installed, one per line. Without claude or jq
+# nothing can be checked, so all count as missing; installing is idempotent.
+missing_lsp_plugins() {
+    local installed="" entry
+    have claude && have jq \
+        && installed="$(claude plugin list --json 2>/dev/null | jq -r '.[].id' 2>/dev/null)"
+    for entry in "${LSP_PLUGINS[@]}"; do
+        grep -qxF "${entry#*|}" <<< "$installed" || echo "${entry#*|}"
+    done
+}
+
+detect_lsp() {
+    local missing=""
+    lsp_servers_present || missing="typescript, pyright, "
+    missing+="$(missing_lsp_plugins | tr '\n' ' ' | sed 's/ $//; s/ /, /g')"
+    if [ -z "$missing" ]; then
+        DETAIL="servers and plugins installed"
+        return 0
+    fi
+    DETAIL="will install ${missing%, }"
     return 1
 }
 
@@ -584,6 +623,15 @@ install_agent_browser() {
     # needs shared libraries a minimal server image omits; --with-deps installs
     # them and fails loudly rather than leaving a browser that cannot start.
     agent-browser install --with-deps
+}
+
+install_lsp() {
+    bun add -g typescript@latest pyright
+    local entry
+    for entry in "${LSP_PLUGINS[@]}"; do
+        claude plugin marketplace add "${entry%%|*}"
+        claude plugin install "${entry#*|}"
+    done
 }
 
 install_agent_instructions() {

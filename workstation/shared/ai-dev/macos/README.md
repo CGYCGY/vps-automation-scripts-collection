@@ -48,6 +48,7 @@ asks for your password once so Homebrew can install.
 | `agy` | Antigravity CLI installer |
 | `npm-allow-scripts` | Adds `agent-browser` to npm's `allow-scripts` in `~/.npmrc`; npm 11 skips the install scripts of global packages not listed |
 | `agent-browser` | `npm i -g agent-browser` followed by `agent-browser install` (Chrome for Testing) |
+| `lsp` | `bun add -g typescript@latest pyright`, then `claude plugin install` for each entry in `LSP_PLUGINS`: `tsgo-lsp` and `pyright-venv-lsp` from [CGYCGY/claude-lsp-plugins](https://github.com/CGYCGY/claude-lsp-plugins), and the official `swift-lsp` |
 | `agent-instructions` | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` from `../agent-instructions` to `~/.claude`, `~/.codex`, `~/.gemini` |
 | `claude-statusline` | `../claude/statusline-command.sh` to `~/.claude`, plus a `statusLine` entry in `settings.json` when it has none; `jq` is installed with brew when missing |
 | `agent-settings` | Merges `../agent-settings/` into `~/.claude/settings.json`, `~/.pi/agent/settings.json` (jq) and `~/.codex/config.toml`; the tracked keys win, other keys stay, model and effort are not set |

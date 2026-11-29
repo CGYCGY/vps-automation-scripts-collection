@@ -1609,7 +1609,7 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings/claude-settings.json
   "awaySummaryEnabled": false,
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark",
-  "autoCompactEnabled": false,
+  "autoCompactEnabled": true,
   "agentPushNotifEnabled": true,
   "attribution": {
     "commit": "",
@@ -1625,6 +1625,17 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings/claude-settings.json
         "source": "github",
         "repo": "warpdotdev/claude-code-warp"
       }
+    }
+  },
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "autoCompactWindow": 400000
+    },
+    "claude-sonnet-5-5": {
+      "autoCompactWindow": 500000
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": 400000
     }
   }
 }

@@ -1434,7 +1434,7 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-instructions/CLAUDE.md" <<'AI
 
 ## Subagents
 
-- Always pass `model: "opus"` when spawning subagents (Agent tool calls and Workflow `agent()` opts), unless I override for a specific task.
+- Subagents default to model "opus". An explicit model from me or a brief wins; never substitute.
 
 ## Comments
 

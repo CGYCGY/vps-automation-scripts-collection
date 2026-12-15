@@ -1338,6 +1338,11 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-instructions/CLAUDE.md" <<'AI
 
 - Subagents default to model "opus". An explicit model from me or a brief wins; never substitute.
 
+## Orchestrating
+
+- A "teammate finished" notice is the fact; what the teammate wrote is not. On every such notice, check the result yourself. If it is missing or not valid, send the teammate its next step in the same turn.
+- Every handoff names the result that marks "done", and tells the subagent not to end its turn before that result exists.
+
 ## Comments
 
 - A comment must carry what the code can't — the non-obvious *why*, an external fact or gotcha, a constraint an edit could break. Cut the rest (narration, banners, JSDoc echoing the signature). Code is LLM-read, so this overrides match-surrounding-style.

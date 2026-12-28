@@ -1905,6 +1905,12 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/50-herdr" <<'AI_DEV_PAYLO
 # upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
 # passed through: a 3 from the tool would read as a skip.
 command -v herdr >/dev/null 2>&1 || { echo "herdr is not installed"; exit 3; }
+# herdr refuses to update from inside one of its own sessions, which would
+# fail every upd run started in a Herdr pane.
+if [ "${HERDR_ENV:-}" = 1 ]; then
+    echo "inside a Herdr session; run 'upd herdr' from a terminal outside Herdr"
+    exit 3
+fi
 herdr update || exit 1
 AI_DEV_PAYLOAD_EOF
 

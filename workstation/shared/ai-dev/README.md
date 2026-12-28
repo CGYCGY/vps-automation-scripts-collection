@@ -112,7 +112,7 @@ Scheduled Task does; on Linux you run it yourself.
 | `20-codex` | `codex update` |
 | `30-pi` | `pi update` |
 | `40-prime-agent` | `prime-agent update` |
-| `50-herdr` | `herdr update` |
+| `50-herdr` | `herdr update`; skipped inside a Herdr session, where herdr refuses to update |
 | `60-agy` | `agy update` |
 | `70-agent-browser` | `agent-browser upgrade` |
 | `80-lsp` | `bun add -g typescript@latest pyright@latest`, then updates the claude-lsp-plugins plugins |

@@ -6,7 +6,8 @@
 # themselves. typescript stays on latest because tsgo-lsp falls back to the
 # global tsc, and only TS 7+ has the built-in server it runs.
 command -v bun >/dev/null 2>&1 || { echo "bun is not installed"; exit 3; }
-[ -x "$(bun pm bin -g)/pyright-langserver" ] || { echo "LSP servers are not installed"; exit 3; }
+# 2>/dev/null: with no global packages bun prints an error here, not a path.
+[ -x "$(bun pm bin -g 2>/dev/null)/pyright-langserver" ] || { echo "LSP servers are not installed"; exit 3; }
 bun add -g typescript@latest pyright@latest || exit 1
 
 command -v claude >/dev/null 2>&1 || exit 0

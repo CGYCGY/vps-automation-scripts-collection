@@ -1881,6 +1881,20 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/20-codex" <<'AI_DEV_PAYLO
 # upd hook. Exit 3 tells upd "skipped", so the tool's own exit code is never
 # passed through: a 3 from the tool would read as a skip.
 command -v codex >/dev/null 2>&1 || { echo "codex is not installed"; exit 3; }
+
+# `codex update` reinstalls even when nothing changed (on Windows, the whole
+# installer), so it only runs when the npm registry names another version.
+# Anything going wrong in the check (no curl, offline, output that is not a
+# version) leaves $have or $latest unusable and falls through to the update.
+# tr: codex on Windows ends its lines with CR LF.
+have="$(codex --version 2>/dev/null | tr -d '\r')"
+have="${have##* }"
+latest="$(curl -fsSL --max-time 10 https://registry.npmjs.org/@openai/codex/latest 2>/dev/null |
+    grep -o '"version":"[^"]*"' | head -n 1 | cut -d'"' -f4)"
+case "$have" in
+    ''|*[!0-9.]*) ;;
+    "$latest") echo "codex $have is already up to date"; exit 0 ;;
+esac
 codex update || exit 1
 AI_DEV_PAYLOAD_EOF
 
@@ -1939,7 +1953,8 @@ cat > "$AI_DEV_TMP/workstation/shared/ai-dev/upd/hooks/80-lsp" <<'AI_DEV_PAYLOAD
 # themselves. typescript stays on latest because tsgo-lsp falls back to the
 # global tsc, and only TS 7+ has the built-in server it runs.
 command -v bun >/dev/null 2>&1 || { echo "bun is not installed"; exit 3; }
-[ -x "$(bun pm bin -g)/pyright-langserver" ] || { echo "LSP servers are not installed"; exit 3; }
+# 2>/dev/null: with no global packages bun prints an error here, not a path.
+[ -x "$(bun pm bin -g 2>/dev/null)/pyright-langserver" ] || { echo "LSP servers are not installed"; exit 3; }
 bun add -g typescript@latest pyright@latest || exit 1
 
 command -v claude >/dev/null 2>&1 || exit 0

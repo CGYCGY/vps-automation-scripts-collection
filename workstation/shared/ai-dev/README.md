@@ -109,7 +109,7 @@ Scheduled Task does; on Linux you run it yourself.
 | Hook | Runs |
 |------|------|
 | `10-claude` | `claude update` |
-| `20-codex` | `codex update` |
+| `20-codex` | `codex update`, unless the npm registry's latest `@openai/codex` is the installed version |
 | `30-pi` | `pi update` |
 | `40-prime-agent` | `prime-agent update` |
 | `50-herdr` | `herdr update`; skipped inside a Herdr session, where herdr refuses to update |

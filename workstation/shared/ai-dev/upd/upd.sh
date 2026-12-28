@@ -1,7 +1,8 @@
 #!/bin/bash
 # upd: updates the agent CLIs by running the hooks in ~/.config/upd.d.
-# The ai-dev setups install it as ~/.local/bin/upd on macOS and Linux; on macOS
-# a LaunchAgent also runs it daily at 09:00.
+# The ai-dev setups install it as ~/.local/bin/upd on macOS, Linux and Windows
+# (under Git Bash); a LaunchAgent on macOS and a Scheduled Task on Windows also
+# run it daily at 09:00.
 #
 #   upd              run every hook
 #   upd <name>...    run only these hooks (name without the NN- prefix)

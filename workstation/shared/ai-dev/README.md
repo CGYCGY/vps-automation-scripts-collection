@@ -101,8 +101,10 @@ The three instruction files intentionally remain separate so each tool can use i
 
 The setup only installs; `upd` updates. It is a command at `~/.local/bin/upd`
 (source: `upd/upd.sh`) that runs the hooks in `~/.config/upd.d/`. Both this
-setup and the [macOS one](macos/README.md) install the same runner and hooks.
-On macOS a LaunchAgent also runs it daily at 09:00; on Linux you run it yourself.
+setup and the [macOS one](macos/README.md) install the same runner and hooks,
+and so does the [Windows installer](windows/README.md), which runs them under
+Git Bash. On macOS a LaunchAgent also runs it daily at 09:00 and on Windows a
+Scheduled Task does; on Linux you run it yourself.
 
 | Hook | Runs |
 |------|------|

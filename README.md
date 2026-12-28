@@ -197,6 +197,7 @@ that need you: the Tailscale login and the GitHub key.
 │           ├── claude/               # Claude Code status line
 │           ├── upd/                  # upd hook runner and its updater hooks
 │           ├── macos/                # macOS (Homebrew + zsh) version
+│           ├── windows/              # upd for native Windows (via Git Bash)
 │           └── README.md
 ├── docs/
 │   └── tailscale-tailnet.md    # Tailnet tags and SSH policy

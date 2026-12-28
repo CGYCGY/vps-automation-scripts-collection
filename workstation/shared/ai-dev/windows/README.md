@@ -64,6 +64,19 @@ leaves it alone.
 - The [cliproxy-hub](../../cliproxy-hub/README.md) hook is not installed; that
   module has no Windows version.
 
+## Troubleshooting
+
+`codex update` fails with *The property 'OSArchitecture' cannot be found*,
+with or without `upd`. Seen on Windows 11 with Windows PowerShell 5.1: the
+PSReadLine 2.0.0 that ships with Windows defines its own
+`System.Runtime.InteropServices.RuntimeInformation` type with only
+`OSDescription`, and it shadows the real one that the Codex installer reads.
+Updating PSReadLine fixes it:
+
+```powershell
+Install-Module PSReadLine -Force -SkipPublisherCheck -Scope CurrentUser
+```
+
 ## Uninstall
 
 ```bat

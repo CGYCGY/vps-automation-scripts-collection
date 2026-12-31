@@ -1757,6 +1757,16 @@ status_line = ["model-with-reasoning", "run-state", "context-window-size", "cont
 status_line_use_colors = true
 show_tooltips = false
 screen_reader_detection_done = true
+
+# Connectors can write work content into the ChatGPT account, so new ones stay blocked unless listed here.
+[apps._default]
+enabled = false
+
+[apps.connector_openai_video_tool]
+enabled = true
+
+[apps.connector_openai_audiogen]
+enabled = true
 AI_DEV_PAYLOAD_EOF
 
 cat > "$AI_DEV_TMP/workstation/shared/ai-dev/agent-settings/pi-settings.json" <<'AI_DEV_PAYLOAD_EOF'
